@@ -685,7 +685,13 @@ def aba_noticias():
 
 CSS_RESUMO = """
 <style>
-.resumo-cartoes { display: flex; gap: 8px; margin-bottom: 14px; }
+.resumo-cartoes {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+	margin-bottom: 14px;
+	width: 100%;
+}
 .cartao {
 	flex: 1 1 0; min-width: 0; background: #18181B; border: 1px solid #27272A;
 	border-radius: 10px; padding: 10px 10px 9px 10px;
@@ -716,6 +722,13 @@ CSS_RESUMO = """
 .pilula.alta { background: #10B981; color: #09090B; }
 .pilula.baixa { background: #EF4444; color: #FFFFFF; }
 .resumo-nota { color: #71717A; font-size: 0.68rem; margin-bottom: 8px; }
+@media (max-width: 520px) {
+	.resumo-cartoes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+	.cartao { padding: 8px 6px 7px; border-radius: 8px; }
+	.cartao .rot { font-size: 0.58rem; letter-spacing: 0.02em; }
+	.cartao .val { font-size: clamp(0.72rem, 3.2vw, 0.95rem); }
+	.cartao .var { font-size: 0.66rem; }
+}
 </style>
 """
 
@@ -723,6 +736,7 @@ CSS_RESUMO = """
 INDICES_RESUMO = [
 	("Ibovespa", "^BVSP", 0, ""),
 	("Dólar", "USDBRL=X", 4, "R$ "),
+	("S&P 500", "^GSPC", 2, ""),
 ]
 
 
