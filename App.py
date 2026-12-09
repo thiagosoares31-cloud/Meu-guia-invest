@@ -10,313 +10,352 @@ import yfinance as yf
 
 st.set_page_config(page_title="Análise Fundamentalista B3", page_icon="📈", layout="wide")
 
-TICKERS_PADRAO = [
-    "PETR4.SA", "PETR3.SA", "VALE3.SA", "ITUB4.SA", "BBAS3.SA",
-    "BBDC4.SA", "SANB11.SA", "BPAC11.SA", "ITSA4.SA", "WEGE3.SA",
-    "TAEE11.SA", "ISAE4.SA", "AXIA3.SA", "ENGI11.SA", "EQTL3.SA",
-    "CMIG4.SA", "CPFE3.SA", "CPLE3.SA", "AURE3.SA", "SBSP3.SA",
-    "SAPR11.SA", "CSMG3.SA", "PRIO3.SA", "RECV3.SA", "VBBR3.SA",
-    "UGPA3.SA", "CSAN3.SA", "GGBR4.SA", "GOAU4.SA", "CSNA3.SA",
-    "SUZB3.SA", "KLBN11.SA", "RENT3.SA", "B3SA3.SA", "BBSE3.SA",
-    "CXSE3.SA", "PSSA3.SA", "ABEV3.SA", "RADL3.SA", "FLRY3.SA",
-    "RDOR3.SA", "VIVT3.SA", "TIMS3.SA", "TOTS3.SA", "EMBJ3.SA",
-    "POMO4.SA", "SLCE3.SA", "AGRO3.SA", "MBRF3.SA", "LREN3.SA"
-]
+ESTILO_VERDE = "background-color: rgba(0, 230, 118, 0.16); color: #4ADE80; font-weight: bold"
 
+CSS_CABECALHO = """
+<style>
+.block-container { padding-top: 1.2rem; }
+.topo {
+	display: flex; align-items: center; gap: 10px;
+	padding: 6px 0 10px 0; margin-bottom: 8px;
+	border-bottom: 1px solid rgba(250, 204, 21, 0.28);
+	font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+.topo .marca {
+	background: #FACC15; color: #09090B; font-weight: 800; font-size: 0.78rem;
+	padding: 2px 7px; border-radius: 4px; letter-spacing: 0.04em;
+}
+.topo .nome {
+	color: #E4E4E7; font-size: 1rem; font-weight: 600; letter-spacing: 0.01em;
+}
+.topo .info {
+	margin-left: auto; color: #71717A; font-size: 0.68rem;
+	letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+}
+.topo .ponto {
+	display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+	background: #00E676; margin-right: 5px; vertical-align: middle;
+}
+</style>
+<div class="topo">
+	<span class="marca">B3</span>
+	<span class="nome">Análise Fundamentalista</span>
+	<span class="info"><span class="ponto"></span>Yahoo Finance</span>
+</div>
+"""
+
+
+def cabecalho():
+	st.markdown(CSS_CABECALHO, unsafe_allow_html=True)
+
+
+TICKERS_PADRAO = [
+	"PETR4.SA", "VALE3.SA", "ITUB4.SA", "BBAS3.SA", "BBDC4.SA",
+	"WEGE3.SA", "TAEE11.SA", "AXIA3.SA", "PRIO3.SA", "RENT3.SA",
+	"B3SA3.SA", "SUZB3.SA", "GGBR4.SA", "ABEV3.SA", "EQTL3.SA",
+	"SBSP3.SA", "RADL3.SA", "VIVT3.SA", "CMIG4.SA", "SANB11.SA",
+	"ITSA4.SA", "BBSE3.SA", "CSAN3.SA", "LREN3.SA", "MGLU3.SA",
+	"HAPV3.SA", "RAIL3.SA", "CPLE6.SA", "CSNA3.SA", "USIM5.SA",
+	"KLBN11.SA", "EMBR3.SA", "HYPE3.SA", "TOTS3.SA", "ASAI3.SA",
+	"GOAU4.SA", "MULT3.SA", "CYRE3.SA", "RDOR3.SA", "FLRY3.SA",
+	"UGPA3.SA", "VBBR3.SA", "CMIN3.SA", "TIMS3.SA", "EGIE3.SA",
+	"ISAE4.SA", "ALOS3.SA", "SMTO3.SA", "ENEV3.SA", "BRAP4.SA",
+]
 FIIS_PADRAO = [
-    "MXRF11.SA", "HGLG11.SA", "XPML11.SA", "KNCR11.SA", "BTLG11.SA", "VISC11.SA",
-    "XPLG11.SA", "IRIM11.SA", "CPTS11.SA", "KNRI11.SA", "BTHF11.SA", "RZTR11.SA",
+	"MXRF11.SA", "HGLG11.SA", "XPML11.SA", "KNCR11.SA", "BTLG11.SA", "VISC11.SA",
+	"XPLG11.SA", "IRIM11.SA", "CPTS11.SA", "KNRI11.SA", "BTHF11.SA", "RZTR11.SA",
 ]
 
 # chave: (nome, valor da nota 0, valor da nota 10, peso, formato)
 INDICADORES = {
-    "trailingPE": ("P/L", 25.0, 6.0, 1.5, "x"),
-    "priceToBook": ("P/VP", 5.0, 1.0, 1.0, "x"),
-    "enterpriseToEbitda": ("EV/EBITDA", 15.0, 4.0, 1.0, "x"),
-    "dividendYield": ("Dividend Yield", 0.0, 0.08, 1.5, "%"),
-    "returnOnEquity": ("ROE", 0.0, 0.20, 1.5, "%"),
-    "returnOnAssets": ("ROA", 0.0, 0.10, 1.0, "%"),
-    "profitMargins": ("Margem Líquida", 0.0, 0.20, 1.0, "%"),
-    "ebitdaMargins": ("Margem EBITDA", 0.05, 0.35, 0.5, "%"),
-    "debtToEquity": ("Dívida/Patrimônio", 2.0, 0.3, 1.0, "x"),
-    "currentRatio": ("Liquidez Corrente", 0.7, 2.0, 0.5, "x"),
+	"trailingPE": ("P/L", 25.0, 6.0, 1.5, "x"),
+	"priceToBook": ("P/VP", 5.0, 1.0, 1.0, "x"),
+	"enterpriseToEbitda": ("EV/EBITDA", 15.0, 4.0, 1.0, "x"),
+	"dividendYield": ("Dividend Yield", 0.0, 0.08, 1.5, "%"),
+	"returnOnEquity": ("ROE", 0.0, 0.20, 1.5, "%"),
+	"returnOnAssets": ("ROA", 0.0, 0.10, 1.0, "%"),
+	"profitMargins": ("Margem Líquida", 0.0, 0.20, 1.0, "%"),
+	"ebitdaMargins": ("Margem EBITDA", 0.05, 0.35, 0.5, "%"),
+	"debtToEquity": ("Dívida/Patrimônio", 2.0, 0.3, 1.0, "x"),
+	"currentRatio": ("Liquidez Corrente", 0.7, 2.0, 0.5, "x"),
 }
 NAO_BANCOS = {"enterpriseToEbitda", "ebitdaMargins", "debtToEquity", "currentRatio"}
 MENOR_MELHOR = {"trailingPE", "priceToBook", "enterpriseToEbitda", "debtToEquity"}
 
 SETORES_PT = {
-    "Energy": "Petróleo e Gás", "Basic Materials": "Materiais Básicos",
-    "Financial Services": "Financeiro", "Utilities": "Utilidade Pública",
-    "Industrials": "Bens Industriais", "Consumer Defensive": "Consumo Não Cíclico",
-    "Consumer Cyclical": "Consumo Cíclico", "Healthcare": "Saúde",
-    "Communication Services": "Comunicações", "Technology": "Tecnologia",
-    "Real Estate": "Imobiliário",
+	"Energy": "Petróleo e Gás", "Basic Materials": "Materiais Básicos",
+	"Financial Services": "Financeiro", "Utilities": "Utilidade Pública",
+	"Industrials": "Bens Industriais", "Consumer Defensive": "Consumo Não Cíclico",
+	"Consumer Cyclical": "Consumo Cíclico", "Healthcare": "Saúde",
+	"Communication Services": "Comunicações", "Technology": "Tecnologia",
+	"Real Estate": "Imobiliário",
 }
 
 
 def numero(valor):
-    try:
-        n = float(valor)
-    except (TypeError, ValueError):
-        return None
-    if pd.isna(n) or n in (float("inf"), float("-inf")):
-        return None
-    return n
+	try:
+		n = float(valor)
+	except (TypeError, ValueError):
+		return None
+	if pd.isna(n) or n in (float("inf"), float("-inf")):
+		return None
+	return n
 
 
 def formatar(valor, formato):
-    if valor is None or pd.isna(valor):
-        return "N/D"
-    if formato == "%":
-        return f"{valor * 100:.1f}%".replace(".", ",")
-    return f"{valor:.2f}x".replace(".", ",")
+	if valor is None or pd.isna(valor):
+		return "N/D"
+	if formato == "%":
+		return f"{valor * 100:.1f}%".replace(".", ",")
+	return f"{valor:.2f}x".replace(".", ",")
 
 
 def brl(valor):
-    if valor is None or pd.isna(valor):
-        return "N/D"
-    return "R$ " + f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+	if valor is None or pd.isna(valor):
+		return "N/D"
+	return "R$ " + f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
 def normalizar(texto):
-    ticker = texto.strip().upper()
-    if ticker and not ticker.endswith(".SA"):
-        ticker += ".SA"
-    return ticker
+	ticker = texto.strip().upper()
+	if ticker and not ticker.endswith(".SA"):
+		ticker += ".SA"
+	return ticker
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def buscar_dados(ticker):
-    info = yf.Ticker(ticker).info or {}
-    preco = numero(info.get("currentPrice")) or numero(info.get("regularMarketPrice"))
-    if preco is None:
-        raise ValueError(f"Sem cotação para {ticker}")
-    dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
-    # O Yahoo entrega estes dois em percentual
-    if dados["dividendYield"] is not None:
-        dados["dividendYield"] /= 100
-    else:
-        dados["dividendYield"] = numero(info.get("trailingAnnualDividendYield"))
-    if dados["debtToEquity"] is not None:
-        dados["debtToEquity"] /= 100
-    setor = info.get("sector")
-    dados.update({
-        "nome": info.get("longName") or info.get("shortName") or ticker,
-        "preco": preco,
-        "lpa": numero(info.get("trailingEps")),
-        "vpa": numero(info.get("bookValue")),
-        "setor": SETORES_PT.get(setor, setor or "Não informado"),
-        "banco": "bank" in str(info.get("industry", "")).lower(),
-    })
-    return dados
+	info = yf.Ticker(ticker).info or {}
+	preco = numero(info.get("currentPrice")) or numero(info.get("regularMarketPrice"))
+	if preco is None:
+		raise ValueError(f"Sem cotação para {ticker}")
+	dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
+	# O Yahoo entrega estes dois em percentual
+	if dados["dividendYield"] is not None:
+		dados["dividendYield"] /= 100
+	else:
+		dados["dividendYield"] = numero(info.get("trailingAnnualDividendYield"))
+	if dados["debtToEquity"] is not None:
+		dados["debtToEquity"] /= 100
+	setor = info.get("sector")
+	dados.update({
+		"nome": info.get("longName") or info.get("shortName") or ticker,
+		"preco": preco,
+		"lpa": numero(info.get("trailingEps")),
+		"vpa": numero(info.get("bookValue")),
+		"setor": SETORES_PT.get(setor, setor or "Não informado"),
+		"banco": "bank" in str(info.get("industry", "")).lower(),
+	})
+	return dados
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def buscar_historico(ticker):
-    historico = yf.Ticker(ticker).history(period="5y", auto_adjust=True)
-    if historico.empty:
-        raise ValueError("Histórico vazio")
-    return historico
+	historico = yf.Ticker(ticker).history(period="5y", auto_adjust=True)
+	if historico.empty:
+		raise ValueError("Histórico vazio")
+	return historico
 
 
 def dividendos_12m(ticker):
-    try:
-        historico = buscar_historico(ticker)
-        corte = pd.Timestamp.now(tz=historico.index.tz) - pd.Timedelta(days=365)
-        return numero(historico.loc[historico.index >= corte, "Dividends"].sum())
-    except Exception:
-        return None
+	try:
+		historico = buscar_historico(ticker)
+		corte = pd.Timestamp.now(tz=historico.index.tz) - pd.Timedelta(days=365)
+		return numero(historico.loc[historico.index >= corte, "Dividends"].sum())
+	except Exception:
+		return None
 
 
 def calcular_nota(dados):
-    detalhes, soma, pesos, usados = [], 0.0, 0.0, 0
-    for chave, (nome, ruim, bom, peso, formato) in INDICADORES.items():
-        valor, pontos, situacao = dados.get(chave), None, "Considerado"
-        if dados["banco"] and chave in NAO_BANCOS:
-            situacao = "Não se aplica a bancos"
-        elif valor is None:
-            situacao = "Sem dado"
-        else:
-            if dados["banco"] and chave == "returnOnAssets":
-                bom = 0.02
-            if chave in MENOR_MELHOR and valor < 0:
-                pontos = 0.0
-            else:
-                pontos = max(0.0, min(1.0, (valor - ruim) / (bom - ruim))) * 10
-            soma += pontos * peso
-            pesos += peso
-            usados += 1
-        detalhes.append({
-            "Indicador": nome, "Valor": formatar(valor, formato),
-            "Nota 0": formatar(ruim, formato), "Nota 10": formatar(bom, formato),
-            "Peso": peso, "Pontos": None if pontos is None else round(pontos, 1),
-            "Situação": situacao,
-        })
-    nota = round(soma / pesos, 1) if usados >= 5 else None
-    return nota, usados, detalhes
+	detalhes, soma, pesos, usados = [], 0.0, 0.0, 0
+	for chave, (nome, ruim, bom, peso, formato) in INDICADORES.items():
+		valor, pontos, situacao = dados.get(chave), None, "Considerado"
+		if dados["banco"] and chave in NAO_BANCOS:
+			situacao = "Não se aplica a bancos"
+		elif valor is None:
+			situacao = "Sem dado"
+		else:
+			if dados["banco"] and chave == "returnOnAssets":
+				bom = 0.02
+			if chave in MENOR_MELHOR and valor < 0:
+				pontos = 0.0
+			else:
+				pontos = max(0.0, min(1.0, (valor - ruim) / (bom - ruim))) * 10
+			soma += pontos * peso
+			pesos += peso
+			usados += 1
+		detalhes.append({
+			"Indicador": nome, "Valor": formatar(valor, formato),
+			"Nota 0": formatar(ruim, formato), "Nota 10": formatar(bom, formato),
+			"Peso": peso, "Pontos": None if pontos is None else round(pontos, 1),
+			"Situação": situacao,
+		})
+	nota = round(soma / pesos, 1) if usados >= 5 else None
+	return nota, usados, detalhes
 
 
 def carregar_acoes(tickers):
-    resultados, falhas = {}, []
-    barra = st.progress(0.0, text="Carregando dados...")
-    for i, ticker in enumerate(tickers, start=1):
-        try:
-            dados = buscar_dados(ticker)
-            nota, usados, detalhes = calcular_nota(dados)
-            resultados[ticker] = {**dados, "nota": nota, "usados": usados, "detalhes": detalhes}
-        except Exception:
-            falhas.append(ticker)
-        barra.progress(i / len(tickers), text=f"Carregando {ticker}...")
-    barra.empty()
-    if falhas:
-        st.warning(f"Sem dados no momento: {', '.join(falhas)}.")
-    return resultados
+	resultados, falhas = {}, []
+	barra = st.progress(0.0, text="Carregando dados...")
+	for i, ticker in enumerate(tickers, start=1):
+		try:
+			dados = buscar_dados(ticker)
+			nota, usados, detalhes = calcular_nota(dados)
+			resultados[ticker] = {**dados, "nota": nota, "usados": usados, "detalhes": detalhes}
+		except Exception:
+			falhas.append(ticker)
+		barra.progress(i / len(tickers), text=f"Carregando {ticker}...")
+	barra.empty()
+	if falhas:
+		st.warning(f"Sem dados no momento: {', '.join(falhas)}.")
+	return resultados
 
 
 def barra_lateral():
-    if "tickers" not in st.session_state:
-        st.session_state.tickers = TICKERS_PADRAO.copy()
-    with st.sidebar:
-        st.header("Carteira analisada")
-        with st.form("novo_ticker", clear_on_submit=True):
-            entrada = st.text_input("Adicionar tickers", placeholder="Ex.: ITSA4, BBSE3")
-            enviado = st.form_submit_button("Adicionar")
-        if enviado:
-            for ticker in filter(None, map(normalizar, re.split(r"[,;\s]+", entrada))):
-                if ticker in st.session_state.tickers:
-                    st.info(f"{ticker} já está na lista.")
-                    continue
-                try:
-                    buscar_dados(ticker)
-                    st.session_state.tickers.append(ticker)
-                    st.success(f"{ticker} adicionado.")
-                except Exception:
-                    st.error(f"Não encontrei {ticker}.")
-        remover = st.multiselect("Remover tickers", st.session_state.tickers)
-        if st.button("Remover selecionados") and remover:
-            st.session_state.tickers = [t for t in st.session_state.tickers if t not in remover]
-            st.rerun()
-        if st.button("Atualizar dados"):
-            st.cache_data.clear()
-            st.rerun()
-        st.caption("Dados: Yahoo Finance e Money Times. Não é recomendação.")
+	if "tickers" not in st.session_state:
+		st.session_state.tickers = TICKERS_PADRAO.copy()
+	with st.sidebar:
+		st.header("Carteira analisada")
+		with st.form("novo_ticker", clear_on_submit=True):
+			entrada = st.text_input("Adicionar tickers", placeholder="Ex.: ITSA4, BBSE3")
+			enviado = st.form_submit_button("Adicionar")
+		if enviado:
+			for ticker in filter(None, map(normalizar, re.split(r"[,;\s]+", entrada))):
+				if ticker in st.session_state.tickers:
+					st.info(f"{ticker} já está na lista.")
+					continue
+				try:
+					buscar_dados(ticker)
+					st.session_state.tickers.append(ticker)
+					st.success(f"{ticker} adicionado.")
+				except Exception:
+					st.error(f"Não encontrei {ticker}.")
+		remover = st.multiselect("Remover tickers", st.session_state.tickers)
+		if st.button("Remover selecionados") and remover:
+			st.session_state.tickers = [t for t in st.session_state.tickers if t not in remover]
+			st.rerun()
+		if st.button("Atualizar dados"):
+			st.cache_data.clear()
+			st.rerun()
+		st.caption("Dados: Yahoo Finance e Money Times. Não é recomendação.")
 
 
 def aba_ranking(resultados):
-    if not resultados:
-        st.info("Nenhuma ação carregada.")
-        return
-    linhas = []
-    for ticker, r in resultados.items():
-        linha = {
-            "Ticker": ticker.replace(".SA", ""), "Setor": r["setor"],
-            "Cotação": r["preco"], "Nota": r["nota"],
-            "Cobertura": f"{r['usados']}/{6 if r['banco'] else 10}",
-        }
-        for chave, (nome, _, _, _, formato) in INDICADORES.items():
-            valor = r[chave]
-            linha[nome] = valor * 100 if valor is not None and formato == "%" else valor
-        linhas.append(linha)
-    tabela = pd.DataFrame(linhas)
-    numericas = ["Cotação", "Nota"] + [v[0] for v in INDICADORES.values()]
-    tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
+	if not resultados:
+		st.info("Nenhuma ação carregada.")
+		return
+	linhas = []
+	for ticker, r in resultados.items():
+		linha = {
+			"Ticker": ticker.replace(".SA", ""), "Setor": r["setor"],
+			"Cotação": r["preco"], "Nota": r["nota"],
+			"Cobertura": f"{r['usados']}/{6 if r['banco'] else 10}",
+		}
+		for chave, (nome, _, _, _, formato) in INDICADORES.items():
+			valor = r[chave]
+			linha[nome] = valor * 100 if valor is not None and formato == "%" else valor
+		linhas.append(linha)
+	tabela = pd.DataFrame(linhas)
+	numericas = ["Cotação", "Nota"] + [v[0] for v in INDICADORES.values()]
+	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
 
-    col1, col2 = st.columns(2)
-    ordem = col1.selectbox("Ordenar por", ["Melhor Nota", "Menor P/L", "Maiores Dividendos"])
-    setores = col2.multiselect("Filtrar por setor", sorted(tabela["Setor"].unique()))
-    if setores:
-        tabela = tabela[tabela["Setor"].isin(setores)]
-    if ordem == "Menor P/L":
-        tabela = tabela.sort_values("P/L", key=lambda s: s.where(s > 0), na_position="last")
-    else:
-        coluna = "Nota" if ordem == "Melhor Nota" else "Dividend Yield"
-        tabela = tabela.sort_values(coluna, ascending=False, na_position="last")
+	col1, col2 = st.columns(2)
+	ordem = col1.selectbox("Ordenar por", ["Melhor Nota", "Menor P/L", "Maiores Dividendos"])
+	setores = col2.multiselect("Filtrar por setor", sorted(tabela["Setor"].unique()))
+	if setores:
+		tabela = tabela[tabela["Setor"].isin(setores)]
+	if ordem == "Menor P/L":
+		tabela = tabela.sort_values("P/L", key=lambda s: s.where(s > 0), na_position="last")
+	else:
+		coluna = "Nota" if ordem == "Melhor Nota" else "Dividend Yield"
+		tabela = tabela.sort_values(coluna, ascending=False, na_position="last")
 
-    config = {
-        "Cotação": st.column_config.NumberColumn("Cotação (R$)", format="%.2f"),
-        "Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=10, format="%.1f"),
-    }
-    for nome, _, _, _, formato in INDICADORES.values():
-        config[nome] = st.column_config.NumberColumn(format="%.1f%%" if formato == "%" else "%.2f")
-    st.dataframe(tabela, column_config=config, hide_index=True, width="stretch")
-    st.download_button(
-        "Baixar CSV", tabela.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
-        "ranking_b3.csv", "text/csv",
-    )
-    st.caption(
-        "Nota: média ponderada dos indicadores disponíveis (mínimo de 5). "
-        "Os limites e pesos aparecem no Raio-X. Bancos usam 6 indicadores."
-    )
+	config = {
+		"Cotação": st.column_config.NumberColumn("Cotação (R$)", format="%.2f"),
+		"Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=10, format="%.1f"),
+	}
+	for nome, _, _, _, formato in INDICADORES.values():
+		config[nome] = st.column_config.NumberColumn(format="%.1f%%" if formato == "%" else "%.2f")
+	st.dataframe(tabela, column_config=config, hide_index=True, width="stretch")
+	st.download_button(
+		"Baixar CSV", tabela.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+		"ranking_b3.csv", "text/csv",
+	)
+	st.caption(
+		"Nota: média ponderada dos indicadores disponíveis (mínimo de 5). "
+		"Os limites e pesos aparecem no Raio-X. Bancos usam 6 indicadores."
+	)
 
 
 def aba_raiox(resultados):
-    if not resultados:
-        st.info("Nenhuma ação carregada.")
-        return
-    escolhido = st.selectbox(
-        "Escolha a ação", list(resultados),
-        format_func=lambda t: f"{t.replace('.SA', '')} - {resultados[t]['nome']}",
-    )
-    r = resultados[escolhido]
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Cotação", brl(r["preco"]))
-    c2.metric("Nota", "Sem nota" if r["nota"] is None else f"{r['nota']:.1f} / 10")
-    c3.metric("Setor", r["setor"])
-    try:
-        fechamento = buscar_historico(escolhido)["Close"].dropna()
-        variacao = (fechamento.iloc[-1] / fechamento.iloc[0] - 1) * 100
-        figura = go.Figure(go.Scatter(x=fechamento.index, y=fechamento, mode="lines"))
-        figura.update_layout(
-            title=f"Preço ajustado, até 5 anos ({variacao:+.1f}%)",
-            yaxis_title="R$", hovermode="x unified", height=420,
-        )
-        st.plotly_chart(figura, width="stretch")
-    except Exception:
-        st.warning("Não foi possível carregar o histórico agora.")
-    st.subheader("Pontuação por indicador")
-    st.dataframe(pd.DataFrame(r["detalhes"]), hide_index=True, width="stretch")
+	if not resultados:
+		st.info("Nenhuma ação carregada.")
+		return
+	escolhido = st.selectbox(
+		"Escolha a ação", list(resultados),
+		format_func=lambda t: f"{t.replace('.SA', '')} - {resultados[t]['nome']}",
+	)
+	r = resultados[escolhido]
+	c1, c2, c3 = st.columns(3)
+	c1.metric("Cotação", brl(r["preco"]))
+	c2.metric("Nota", "Sem nota" if r["nota"] is None else f"{r['nota']:.1f} / 10")
+	c3.metric("Setor", r["setor"])
+	try:
+		fechamento = buscar_historico(escolhido)["Close"].dropna()
+		variacao = (fechamento.iloc[-1] / fechamento.iloc[0] - 1) * 100
+		figura = go.Figure(go.Scatter(x=fechamento.index, y=fechamento, mode="lines"))
+		figura.update_layout(
+			title=f"Preço ajustado, até 5 anos ({variacao:+.1f}%)",
+			yaxis_title="R$", hovermode="x unified", height=420,
+		)
+		st.plotly_chart(figura, width="stretch")
+	except Exception:
+		st.warning("Não foi possível carregar o histórico agora.")
+	st.subheader("Pontuação por indicador")
+	st.dataframe(pd.DataFrame(r["detalhes"]), hide_index=True, width="stretch")
 
 
 def aba_preco_teto(resultados):
-    if not resultados:
-        st.info("Nenhuma ação carregada.")
-        return
-    linhas = []
-    with st.spinner("Somando dividendos dos últimos 12 meses..."):
-        for ticker, r in resultados.items():
-            preco, lpa, vpa = r["preco"], r["lpa"], r["vpa"]
-            dividendo = dividendos_12m(ticker)
-            barsi = dividendo / 0.06 if dividendo and dividendo > 0 else None
-            graham = None
-            if lpa is not None and vpa is not None and lpa > 0 and vpa > 0:
-                graham = (22.5 * lpa * vpa) ** 0.5
-            linhas.append({
-                "Ticker": ticker.replace(".SA", ""), "Cotação": preco,
-                "Dividendo 12m": dividendo, "Teto Barsi": barsi,
-                "Margem Barsi (%)": (barsi - preco) / barsi * 100 if barsi else None,
-                "LPA": lpa, "VPA": vpa, "Valor Graham": graham,
-                "Margem Graham (%)": (graham - preco) / graham * 100 if graham else None,
-            })
-    tabela = pd.DataFrame(linhas)
-    numericas = [c for c in tabela.columns if c != "Ticker"]
-    tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
+	if not resultados:
+		st.info("Nenhuma ação carregada.")
+		return
+	linhas = []
+	with st.spinner("Somando dividendos dos últimos 12 meses..."):
+		for ticker, r in resultados.items():
+			preco, lpa, vpa = r["preco"], r["lpa"], r["vpa"]
+			dividendo = dividendos_12m(ticker)
+			barsi = dividendo / 0.06 if dividendo and dividendo > 0 else None
+			graham = None
+			if lpa is not None and vpa is not None and lpa > 0 and vpa > 0:
+				graham = (22.5 * lpa * vpa) ** 0.5
+			linhas.append({
+				"Ticker": ticker.replace(".SA", ""), "Cotação": preco,
+				"Dividendo 12m": dividendo, "Teto Barsi": barsi,
+				"Margem Barsi (%)": (barsi - preco) / barsi * 100 if barsi else None,
+				"LPA": lpa, "VPA": vpa, "Valor Graham": graham,
+				"Margem Graham (%)": (graham - preco) / graham * 100 if graham else None,
+			})
+	tabela = pd.DataFrame(linhas)
+	numericas = [c for c in tabela.columns if c != "Ticker"]
+	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
 
-    def destacar(linha):
-        estilos = pd.Series("", index=linha.index)
-        for justo, margem in [("Teto Barsi", "Margem Barsi (%)"),
-                              ("Valor Graham", "Margem Graham (%)")]:
-            if pd.notna(linha[margem]) and linha[margem] > 0:
-                estilos[[justo, margem]] = "background-color: #c6efce; color: #006100"
-        return estilos
+	def destacar(linha):
+		estilos = pd.Series("", index=linha.index)
+		for justo, margem in [("Teto Barsi", "Margem Barsi (%)"),
+			("Valor Graham", "Margem Graham (%)")]:
+			if pd.notna(linha[margem]) and linha[margem] > 0:
+				estilos[[justo, margem]] = ESTILO_VERDE
+		return estilos
 
-    estilo = tabela.style.apply(destacar, axis=1).format(
-        "{:.2f}", subset=numericas, na_rep="N/D"
-    )
-    st.dataframe(estilo, hide_index=True, width="stretch")
-    st.caption(
-        "Margem = (preço justo - cotação) / preço justo. Verde: cotação abaixo do preço calculado. "
-        "Dividendos extraordinários podem inflar o teto de Barsi."
-    )
+	estilo = tabela.style.apply(destacar, axis=1).format(
+		"{:.2f}", subset=numericas, na_rep="N/D"
+	)
+	st.dataframe(estilo, hide_index=True, width="stretch")
+	st.caption(
+		"Margem = (preço justo - cotação) / preço justo. Verde: cotação abaixo do preço calculado. "
+		"Dividendos extraordinários podem inflar o teto de Barsi."
+	)
+
 
 def aba_batalha(resultados):
 	escolhidas = st.multiselect(
@@ -367,8 +406,7 @@ def aba_batalha(resultados):
 		else:
 			textos.append([formatar(v, formato) for v in valores])
 		estilos.append([
-			"background-color: #c6efce; color: #006100"
-			if melhor is not None and v == melhor else "" for v in valores
+			ESTILO_VERDE if melhor is not None and v == melhor else "" for v in valores
 		])
 	indice = [c[1] for c in criterios]
 	tabela = pd.DataFrame(textos, index=indice, columns=nomes)
@@ -512,8 +550,7 @@ def aba_fiis():
 	numericas = ["Cotação", "P/VP", "Dividend Yield (%)"]
 	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
 	estilo = tabela.style.apply(
-		lambda s: ["background-color: #c6efce; color: #006100"
-			if pd.notna(v) and 0 < v < 1 else "" for v in s],
+		lambda s: [ESTILO_VERDE if pd.notna(v) and 0 < v < 1 else "" for v in s],
 		subset=["P/VP"],
 	).format("{:.2f}", subset=numericas, na_rep="N/D")
 	st.dataframe(estilo, hide_index=True, width="stretch")
@@ -593,7 +630,7 @@ def aba_noticias():
 
 def main():
 	barra_lateral()
-	st.title("📈 Análise Fundamentalista B3")
+	cabecalho()
 	resultados = carregar_acoes(st.session_state.tickers)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
 		"Day Trade", "FIIs", "Notícias"])
@@ -614,4 +651,3 @@ def main():
 
 
 main()
-    
