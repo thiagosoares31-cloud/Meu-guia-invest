@@ -1532,19 +1532,49 @@ def resultado_favoravel(status, invertido):
     return (not favoravel) if invertido else favoravel
 
 
-def titulo_expander(evento, status, favoravel):
-    nivel = NIVEL_IMPACTO.get(evento.get("impacto", "Baixo"), 1)
-    if status == "aguardando":
-        icone = "⏳"
-    elif favoravel is True:
-        icone = "🟢"
+COR_TOURO_ATIVO = "#FF3B30"
+COR_TOURO_APAGADO = "#334155"
+
+
+def svg_cabeca_touro(cor):
+    """Cabeça de touro minimalista em SVG (14x14): chifres curvos, rosto afunilado e narinas."""
+    return (
+        '<svg class="touro-svg" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">'
+        f'<path fill="{cor}" d="M1.5 3.2c.3 3.4 2.3 5.4 4.9 5.9L6 11.2c0 4.1 2.4 8.4 6 9.6 3.6-1.2 6-5.5 6-9.6l-.4-2.1'
+        'c2.6-.5 4.6-2.5 4.9-5.9-1.7 2.3-4.1 3.4-6.6 3.5H8.1C5.6 6.6 3.2 5.5 1.5 3.2z"/>'
+        '<circle cx="10.2" cy="17.2" r="0.95" fill="#0B1220"/><circle cx="13.8" cy="17.2" r="0.95" fill="#0B1220"/>'
+        '</svg>'
+    )
+
+
+def icone_touros(impacto):
+    """3 cabeças de touro: vermelhas conforme o impacto (Alto=3, Médio=2, Baixo=1) e o restante apagado."""
+    nivel = NIVEL_IMPACTO.get(impacto, 1)
+    icones = "".join(svg_cabeca_touro(COR_TOURO_ATIVO if i < nivel else COR_TOURO_APAGADO) for i in range(3))
+    return f'<span class="cal-touros" title="Impacto {html.escape(str(impacto))}">{icones}</span>'
+
+
+def html_cabecalho_evento(evento, status, favoravel):
+    cor_atual = "#F9FAFB"
+    if favoravel is True:
+        cor_atual = "#00E676"
     elif favoravel is False:
-        icone = "🔴"
-    else:
-        icone = "⚪"
-    atual = evento.get("atual", "—")
-    projecao = evento.get("projecao", "—")
-    return f"{icone} {evento.get('horario', '—')} | {evento.get('moeda', '—')} | {'🐂' * nivel} | {evento.get('nome', 'Evento')} ({atual} vs Proj. {projecao})"
+        cor_atual = "#FF5252"
+    atual = html.escape(str(evento.get("atual") or "—"))
+    projecao = html.escape(str(evento.get("projecao") or "—"))
+    anterior = html.escape(str(evento.get("anterior") or "—"))
+    valor_atual = "Aguardando" if status == "aguardando" else atual
+    return (
+        '<div class="cal-card">'
+        f'<span class="cal-card-hora">{html.escape(str(evento.get("horario", "—")))}</span>'
+        f'<span class="cal-card-moeda">{html.escape(str(evento.get("moeda", "—")))}</span>'
+        f'{icone_touros(evento.get("impacto", "Baixo"))}'
+        f'<span class="cal-card-nome">{html.escape(str(evento.get("nome", "Evento econômico")))}</span>'
+        '<span class="cal-card-valores">'
+        f'<span>Atual <b style="color:{cor_atual}">{valor_atual}</b></span>'
+        f'<span>Proj. <b>{projecao}</b></span><span>Ant. <b>{anterior}</b></span>'
+        '</span></div>'
+    )
 
 
 def html_resumo_numeros(evento, status, favoravel):
@@ -1661,7 +1691,8 @@ def renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto
     explic = explicacao_do_evento(evento.get("nome", ""))
     status = comparar_resultado(evento)
     favoravel = resultado_favoravel(status, explic["invertido"])
-    with st.expander(titulo_expander(evento, status, favoravel), expanded=False):
+    st.markdown(html_cabecalho_evento(evento, status, favoravel), unsafe_allow_html=True)
+    with st.expander("Ver análise, projeção e notícias", expanded=False):
         st.markdown(html_resumo_numeros(evento, status, favoravel), unsafe_allow_html=True)
         st.markdown(html_explicacao(explic, status), unsafe_allow_html=True)
         st.markdown('<div class="cal-bloco-titulo" style="margin:14px 0 6px">📰 Notícias relacionadas</div>', unsafe_allow_html=True)
@@ -1681,6 +1712,14 @@ def aba_calendario():
     st.subheader("Calendário Econômico")
     st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Toque em um evento para ver detalhes, impacto e notícias.")
     css = """<style>
+.cal-card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#111827;border:1px solid #263244;border-radius:10px;padding:11px 14px;margin:10px 0 4px;color:#E5E7EB}
+.cal-card-hora{font-size:15px;font-weight:800;color:#F9FAFB;font-variant-numeric:tabular-nums}
+.cal-card-moeda{font-size:12px;font-weight:800;color:#93C5FD;letter-spacing:.06em}
+.cal-touros{display:inline-flex;gap:2px;align-items:center;line-height:0}
+.touro-svg{display:block}
+.cal-card-nome{flex:1 1 200px;min-width:0;font-size:14px;font-weight:700;color:#F9FAFB;line-height:1.35}
+.cal-card-valores{display:flex;gap:12px;font-size:12px;color:#9CA3AF;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cal-card-valores b{color:#D1D5DB;font-weight:700}
 .cal-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:4px 0 10px}
 .cal-num{background:#111827;border:1px solid #263244;border-radius:10px;padding:12px 10px;text-align:center}
 .cal-num-rotulo{font-size:11px;color:#9CA3AF;letter-spacing:.04em}
@@ -1704,7 +1743,7 @@ def aba_calendario():
 .cal-noticia:hover{border-color:#93C5FD}
 .cal-noticia-titulo{color:#F9FAFB;font-size:14px;font-weight:600;line-height:1.4}
 .cal-noticia-meta{color:#64748B;font-size:11px;margin-top:4px}
-@media(max-width:520px){.cal-nums{gap:6px}.cal-num{padding:10px 6px}.cal-num-valor{font-size:17px}.cal-bloco{padding:12px;font-size:13px}}
+@media(max-width:520px){.cal-card{padding:10px 12px}.cal-card-nome{flex-basis:100%;order:4}.cal-card-valores{order:5;gap:10px}.cal-nums{gap:6px}.cal-num{padding:10px 6px}.cal-num-valor{font-size:17px}.cal-bloco{padding:12px;font-size:13px}}
 </style>"""
     st.markdown(css, unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
@@ -1758,7 +1797,7 @@ def aba_calendario():
                 rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
             st.markdown(f"#### {rotulo}")
         renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto)
-    st.caption(f"{len(eventos)} evento(s) exibido(s). 🟢 resultado favorável à moeda do país · 🔴 desfavorável · ⚪ em linha · ⏳ aguardando. Valores dependem da disponibilidade no feed.")
+    st.caption(f"{len(eventos)} evento(s) exibido(s). Valor atual em verde: favorável à moeda do país · em vermelho: desfavorável. Valores dependem da disponibilidade no feed.")
 
 
 def main():
