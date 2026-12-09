@@ -1,7 +1,9 @@
 import html
 import re
 import time
-from urllib.parse import quote
+from datetime import datetime, date, timedelta, timezone
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ET
 
 import feedparser
 import pandas as pd
@@ -133,12 +135,23 @@ def buscar_dados(ticker):
 	dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
 	# O Yahoo entrega estes dois em percentual
 	if dados["dividendYield"] is not None:
-		dados["dividendYield"] /= 100
+		# O Yahoo normalmente entrega DY como fração (0,05 = 5%); normaliza
+		# também respostas em percentual inteiro (5 = 5%).
+		if dados["dividendYield"] > 1:
+			dados["dividendYield"] /= 100
 	else:
 		dados["dividendYield"] = numero(info.get("trailingAnnualDividendYield"))
 	if dados["debtToEquity"] is not None:
 		dados["debtToEquity"] /= 100
 	setor = info.get("sector")
+	data_ultimo_dividendo = info.get("lastDividendDate")
+	if data_ultimo_dividendo is not None:
+		try:
+			data_ultimo_dividendo = pd.to_datetime(
+				data_ultimo_dividendo, unit="s" if isinstance(data_ultimo_dividendo, (int, float)) else None
+			).strftime("%d/%m/%Y")
+		except Exception:
+			data_ultimo_dividendo = "N/D"
 	dados.update({
 		"nome": info.get("longName") or info.get("shortName") or ticker,
 		"preco": preco,
@@ -146,6 +159,8 @@ def buscar_dados(ticker):
 		"vpa": numero(info.get("bookValue")),
 		"setor": SETORES_PT.get(setor, setor or "Não informado"),
 		"banco": "bank" in str(info.get("industry", "")).lower(),
+		"data_ultimo_dividendo": data_ultimo_dividendo or "N/D",
+		"valor_ultimo_dividendo": numero(info.get("lastDividendValue")),
 	})
 	return dados
 
@@ -241,65 +256,6 @@ def barra_lateral():
 		st.caption("Dados: Yahoo Finance e Money Times. Não é recomendação.")
 
 
-CSS_RANKING = """
-<style>
-.rank-caixa { overflow-x: auto; margin-bottom: 8px; }
-.rank { width: 100%; border-collapse: collapse; }
-.rank th {
-	color: #00E676; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em;
-	text-transform: uppercase; text-align: left; padding: 8px 6px;
-	border-bottom: 1px solid rgba(0, 230, 118, 0.35); white-space: nowrap;
-}
-.rank td { padding: 9px 6px; border-bottom: 1px solid #27272A; vertical-align: middle; }
-.rank .tk { color: #FFFFFF; font-size: 16px; font-weight: 700; white-space: nowrap; }
-.rank .st { color: #D4D4D8; font-size: 13px; }
-.rank .cot { color: #E4E4E7; font-size: 14px; white-space: nowrap; }
-.rank .nota { display: flex; align-items: center; gap: 8px; }
-.rank .trilho {
-	width: 64px; height: 8px; background: #27272A; border-radius: 4px; overflow: hidden;
-	flex: none;
-}
-.rank .barra { height: 100%; border-radius: 4px; }
-.rank .num { font-size: 15px; font-weight: 800; min-width: 28px; }
-.rank .nd { color: #71717A; font-size: 13px; }
-</style>
-"""
-
-
-def cor_nota(nota):
-	if nota >= 7:
-		return "#00E676"
-	if nota >= 5:
-		return "#FACC15"
-	return "#EF4444"
-
-
-def html_ranking(tabela):
-	linhas = []
-	for linha in tabela.to_dict("records"):
-		nota = linha["Nota"]
-		if pd.isna(nota):
-			celula_nota = '<span class="nd">N/D</span>'
-		else:
-			cor = cor_nota(nota)
-			celula_nota = (
-				f'<div class="nota"><div class="trilho"><div class="barra" '
-				f'style="width:{nota * 10:.0f}%;background:{cor}"></div></div>'
-				f'<span class="num" style="color:{cor}">{f"{nota:.1f}".replace(".", ",")}</span></div>'
-			)
-		linhas.append(
-			f'<tr><td class="tk">{html.escape(str(linha["Ticker"]))}</td>'
-			f'<td class="st">{html.escape(str(linha["Setor"]))}</td>'
-			f'<td class="cot">{brl(linha["Cotação"])}</td>'
-			f'<td>{celula_nota}</td></tr>'
-		)
-	return (
-		'<div class="rank-caixa"><table class="rank"><thead><tr>'
-		"<th>Ticker</th><th>Setor</th><th>Cotação</th><th>Nota</th>"
-		"</tr></thead><tbody>" + "".join(linhas) + "</tbody></table></div>"
-	)
-
-
 def aba_ranking(resultados):
 	if not resultados:
 		st.info("Nenhuma ação carregada.")
@@ -330,15 +286,68 @@ def aba_ranking(resultados):
 		coluna = "Nota" if ordem == "Melhor Nota" else "Dividend Yield"
 		tabela = tabela.sort_values(coluna, ascending=False, na_position="last")
 
-	st.markdown(CSS_RANKING + html_ranking(tabela), unsafe_allow_html=True)
-	with st.expander("Ver todos os indicadores"):
-		config = {
-			"Cotação": st.column_config.NumberColumn("Cotação (R$)", format="%.2f"),
-			"Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=10, format="%.1f"),
-		}
+	# Tabela HTML personalizada, mantendo os indicadores e filtros existentes.
+	css_ranking = """
+	<style>
+	.ranking-wrap { width: 100%; overflow-x: auto; border: 1px solid #27272A;
+		border-radius: 10px; margin: 8px 0 14px; }
+	.ranking-table { width: 100%; border-collapse: collapse; min-width: 980px;
+		font-family: ui-sans-serif, system-ui, sans-serif; }
+	.ranking-table th { background: #052E1B; color: #00E676; padding: 12px 10px;
+		font-size: 11px; letter-spacing: .07em; text-transform: uppercase;
+		text-align: left; border-bottom: 1px solid #166534; white-space: nowrap; }
+	.ranking-table td { padding: 11px 10px; color: #E4E4E7; font-size: 13px;
+		border-bottom: 1px solid #27272A; white-space: nowrap; }
+	.ranking-table tr:last-child td { border-bottom: 0; }
+	.ranking-table tr:hover td { background: rgba(255,255,255,.035); }
+	.ranking-table .ticker { color: #FFFFFF; font-size: 16px; font-weight: 800; }
+	.ranking-table .setor { color: #D4D4D8; font-size: 13px; }
+	.nota-cell { min-width: 145px; }
+	.nota-linha { display: flex; align-items: center; gap: 9px; }
+	.nota-barra { width: 92px; height: 8px; border-radius: 99px;
+		background: #3F3F46; overflow: hidden; flex: 0 0 auto; }
+	.nota-preenchida { height: 100%; border-radius: 99px; }
+	.nota-numero { color: #FAFAFA; font-size: 13px; font-weight: 800;
+		font-variant-numeric: tabular-nums; }
+	</style>
+	"""
+	cabecalhos = ["TICKER", "SETOR", "COTAÇÃO", "NOTA", "COBERTURA"] + [
+		nome.upper() for nome, _, _, _, _ in INDICADORES.values()
+	]
+	partes = [css_ranking, '<div class="ranking-wrap"><table class="ranking-table"><thead><tr>']
+	partes.extend(f"<th>{html.escape(str(titulo))}</th>" for titulo in cabecalhos)
+	partes.append("</tr></thead><tbody>")
+	for _, linha in tabela.iterrows():
+		nota = numero(linha.get("Nota"))
+		if nota is None:
+			cor, largura, nota_txt = "#71717A", 0, "N/D"
+		elif nota >= 7:
+			cor, largura, nota_txt = "#00E676", max(0, min(100, nota * 10)), f"{nota:.1f}".replace(".", ",")
+		elif nota >= 5:
+			cor, largura, nota_txt = "#FACC15", max(0, min(100, nota * 10)), f"{nota:.1f}".replace(".", ",")
+		else:
+			cor, largura, nota_txt = "#EF4444", max(0, min(100, nota * 10)), f"{nota:.1f}".replace(".", ",")
+		valores = [
+			f'<td class="ticker">{html.escape(str(linha["Ticker"]))}</td>',
+			f'<td class="setor">{html.escape(str(linha["Setor"]))}</td>',
+			f'<td>{brl(numero(linha["Cotação"]))}</td>',
+			'<td class="nota-cell"><div class="nota-linha">'
+			f'<div class="nota-barra"><div class="nota-preenchida" style="width:{largura:.1f}%;background:{cor};"></div></div>'
+			f'<span class="nota-numero">{nota_txt}</span></div></td>',
+			f'<td>{html.escape(str(linha["Cobertura"]))}</td>',
+		]
 		for nome, _, _, _, formato in INDICADORES.values():
-			config[nome] = st.column_config.NumberColumn(format="%.1f%%" if formato == "%" else "%.2f")
-		st.dataframe(tabela, column_config=config, hide_index=True, width="stretch")
+			valor = numero(linha[nome])
+			if valor is None:
+				texto = "N/D"
+			elif formato == "%":
+				texto = f"{valor:.1f}%".replace(".", ",")
+			else:
+				texto = f"{valor:.2f}".replace(".", ",") + "x"
+			valores.append(f"<td>{html.escape(texto)}</td>")
+		partes.append("<tr>" + "".join(valores) + "</tr>")
+	partes.append("</tbody></table></div>")
+	st.markdown("".join(partes), unsafe_allow_html=True)
 	st.download_button(
 		"Baixar CSV", tabela.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
 		"ranking_b3.csv", "text/csv",
@@ -392,13 +401,16 @@ def aba_preco_teto(resultados):
 				graham = (22.5 * lpa * vpa) ** 0.5
 			linhas.append({
 				"Ticker": ticker.replace(".SA", ""), "Cotação": preco,
-				"Dividendo 12m": dividendo, "Teto Barsi": barsi,
+				"Dividendo 12m": dividendo,
+				"Data Último Dividendo": r.get("data_ultimo_dividendo", "N/D"),
+				"Valor Último Dividendo": r.get("valor_ultimo_dividendo"),
+				"Teto Barsi": barsi,
 				"Margem Barsi (%)": (barsi - preco) / barsi * 100 if barsi else None,
 				"LPA": lpa, "VPA": vpa, "Valor Graham": graham,
 				"Margem Graham (%)": (graham - preco) / graham * 100 if graham else None,
 			})
 	tabela = pd.DataFrame(linhas)
-	numericas = [c for c in tabela.columns if c != "Ticker"]
+	numericas = [c for c in tabela.columns if c not in ("Ticker", "Data Último Dividendo")]
 	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
 
 	def destacar(linha):
@@ -673,56 +685,7 @@ def buscar_noticias():
 	return noticias
 
 
-EVENTOS_MERCADO = [
-	"Copom", "IPCA", "Payroll", "FOMC Fed", "PIB do Brasil", "Balanços trimestrais",
-	"Dividendos e JCP", "Petrobras", "Dólar", "Ibovespa",
-]
-
-
-@st.cache_data(ttl=900, show_spinner=False)
-def buscar_noticias_evento(evento):
-	url = (
-		"https://news.google.com/rss/search?q=" + quote(f"{evento} mercado")
-		+ "&hl=pt-BR&gl=BR&ceid=BR:pt-419"
-	)
-	feed = feedparser.parse(url, agent="Mozilla/5.0")
-	itens = []
-	for item in feed.entries:
-		titulo = html.unescape(item.get("title", "")).strip()
-		link = item.get("link", "")
-		data = item.get("published_parsed")
-		if titulo and link:
-			itens.append({
-				"titulo": titulo, "link": link,
-				"ordem": time.strftime("%Y%m%d%H%M", data) if data else "",
-				"data": time.strftime("%d/%m/%Y %H:%M UTC", data) if data else "",
-			})
-	if not itens:
-		raise ValueError("Sem notícias")
-	return sorted(itens, key=lambda n: n["ordem"], reverse=True)[:3]
-
-
-def bloco_evento():
-	st.subheader("Notícias por evento")
-	c1, c2 = st.columns(2)
-	escolhido = c1.selectbox("Evento", EVENTOS_MERCADO)
-	outro = c2.text_input("Ou digite outro evento", placeholder="Ex.: Selic, Vale").strip()
-	evento = outro or escolhido
-	try:
-		noticias = buscar_noticias_evento(evento)
-	except Exception:
-		st.info(f"Nenhuma notícia recente encontrada para {evento}.")
-		return
-	for n in noticias:
-		titulo = re.sub(r"([\\`*_\[\]$<>#])", r"\\\1", n["titulo"])
-		st.markdown(f"**[{titulo}]({n['link']})**")
-		st.caption(n["data"])
-	st.caption("Fonte: Google Notícias. Os links abrem o site de cada veículo.")
-	st.divider()
-
-
 def aba_noticias():
-	bloco_evento()
 	setor = st.selectbox("Setor das notícias", ["Todos"] + list(FILTROS))
 	try:
 		noticias = buscar_noticias()
@@ -741,7 +704,13 @@ def aba_noticias():
 
 CSS_RESUMO = """
 <style>
-.resumo-cartoes { display: flex; gap: 8px; margin-bottom: 14px; }
+.resumo-cartoes {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 8px;
+	margin-bottom: 14px;
+	width: 100%;
+}
 .cartao {
 	flex: 1 1 0; min-width: 0; background: #18181B; border: 1px solid #27272A;
 	border-radius: 10px; padding: 10px 10px 9px 10px;
@@ -772,6 +741,13 @@ CSS_RESUMO = """
 .pilula.alta { background: #10B981; color: #09090B; }
 .pilula.baixa { background: #EF4444; color: #FFFFFF; }
 .resumo-nota { color: #71717A; font-size: 0.68rem; margin-bottom: 8px; }
+@media (max-width: 520px) {
+	.resumo-cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+	.cartao { padding: 8px 7px 7px; border-radius: 8px; }
+	.cartao .rot { font-size: 0.62rem; letter-spacing: 0.02em; }
+	.cartao .val { font-size: clamp(0.78rem, 3.5vw, 0.98rem); }
+	.cartao .var { font-size: 0.68rem; }
+}
 </style>
 """
 
@@ -780,6 +756,8 @@ INDICES_RESUMO = [
 	("Ibovespa", "^BVSP", 0, ""),
 	("Dólar", "USDBRL=X", 4, "R$ "),
 	("S&P 500", "^GSPC", 2, ""),
+	("Brent", "BZ=F", 2, "US$ "),
+	("Bitcoin", "BTC-USD", 0, "US$ "),
 ]
 
 
@@ -880,15 +858,602 @@ def painel_resumo(tickers):
 		+ "com possível atraso. Atualiza a cada 5 minutos.</div>",
 		unsafe_allow_html=True,
 	)
+	return variacoes
+
+
+def calcular_preco_teto_barsi(ticker):
+	dividendo = dividendos_12m(ticker)
+	return dividendo / 0.06 if dividendo is not None and dividendo > 0 else None
+
+
+def painel_radar(resultados, variacoes):
+	fundamentalistas = []
+	tecnicos = []
+	for ticker, r in resultados.items():
+		variacao = variacoes.get(ticker.replace(".SA", ""))
+		if r.get("nota") is not None and r["nota"] >= 7.5 and variacao is not None and variacao < -1.5:
+			fundamentalistas.append((ticker.replace(".SA", ""), r["nota"], variacao))
+		try:
+			teto = calcular_preco_teto_barsi(ticker)
+			preco = r.get("preco")
+			if teto and preco and teto > 0 and abs(preco / teto - 1) <= 0.05:
+				tecnicos.append((ticker.replace(".SA", ""), preco, teto))
+		except Exception:
+			continue
+	# Bloco visual do radar: cartão compacto integrado à paleta do terminal.
+	chips_fundamentalistas = "".join(
+		f'<span class="radar-chip radar-chip-fund">{html.escape(ticker)} · Nota {nota:.1f} · {pct(variacao)}</span>'
+		for ticker, nota, variacao in sorted(fundamentalistas, key=lambda x: x[1], reverse=True)
+	)
+	chips_tecnicos = "".join(
+		f'<span class="radar-chip radar-chip-barsi">{html.escape(ticker)} · Atual {brl(preco)} · Teto {brl(teto)}</span>'
+		for ticker, preco, teto in sorted(tecnicos, key=lambda x: abs(x[1] / x[2] - 1))
+	)
+	if not chips_fundamentalistas:
+		chips_fundamentalistas = '<span class="radar-empty">Nenhuma ação atende aos critérios neste momento.</span>'
+	if not chips_tecnicos:
+		chips_tecnicos = '<span class="radar-empty">Nenhuma ação está a até 5% do Teto Barsi calculado.</span>'
+	html_radar = (
+		'<style>'
+		'.radar-card{background:#111827;border:1px solid #1F2937;border-radius:10px;padding:10px 12px;margin:8px 0 4px 0;}'
+		'.radar-heading{display:flex;align-items:center;gap:9px;margin:0 0 11px 0;color:#F9FAFB;font-size:12px;font-weight:800;letter-spacing:1.15px;text-transform:uppercase;}'
+		'.radar-heading-bar{width:3px;height:17px;border-radius:3px;background:linear-gradient(180deg,#00E676 0%,#FACC15 100%);flex:0 0 3px;}'
+		'.radar-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}'
+		'.radar-label{color:#CBD5E1;font-size:11px;font-weight:800;letter-spacing:.65px;text-transform:uppercase;margin:0 0 7px 0;}'
+		'.radar-chips{display:flex;flex-wrap:wrap;gap:6px;}'
+		'.radar-chip{display:inline-block;background:#0B0F19;border:1px solid;border-radius:7px;padding:6px 9px;margin:0;font-size:12px;line-height:1.35;color:#F9FAFB;}'
+		'.radar-chip-fund{border-color:#00E676;box-shadow:inset 0 0 0 1px rgba(0,230,118,.08);}'
+		'.radar-chip-barsi{border-color:#FACC15;color:#FDE68A;}'
+		'.radar-empty{color:#9CA3AF;font-size:12px;}'
+		'.radar-note{color:#9CA3AF;font-size:10px;margin-top:9px;}'
+		'@media(max-width:640px){.radar-grid{grid-template-columns:1fr;gap:11px;}}'
+		'</style>'
+		'<div class="radar-card">'
+		'<div class="radar-heading"><span class="radar-heading-bar"></span>RADAR DE OPORTUNIDADES</div>'
+		'<div class="radar-grid">'
+		'<section><div class="radar-label">Oportunidades Fundamentalistas</div><div class="radar-chips">' + chips_fundamentalistas + '</div></section>'
+		'<section><div class="radar-label">Próximos do Teto Barsi (±5%)</div><div class="radar-chips">' + chips_tecnicos + '</div></section>'
+		'</div>'
+		'<div class="radar-note">Radar automático e informativo: não representa recomendação de compra ou venda.</div>'
+		'</div>'
+	)
+	st.markdown(html_radar, unsafe_allow_html=True)
+
+
+def inicializar_carteira():
+	if "minha_carteira" not in st.session_state:
+		st.session_state.minha_carteira = []
+
+
+def aba_minha_carteira(resultados):
+	inicializar_carteira()
+	st.subheader("Adicionar posição")
+	if not resultados:
+		st.info("Carregue as ações para habilitar a inclusão de posições.")
+		return
+	with st.form("form_adicionar_posicao", clear_on_submit=True):
+		c1, c2, c3 = st.columns([2, 1, 1])
+		ticker = c1.selectbox("Ticker", list(resultados), format_func=lambda t: t.replace(".SA", ""))
+		quantidade = c2.number_input("Quantidade", min_value=0.0001, value=1.0, step=1.0, format="%.4f")
+		preco_medio = c3.number_input("Preço Médio (R$)", min_value=0.01, value=float(resultados[ticker]["preco"]), step=0.01)
+		adicionar = st.form_submit_button("Adicionar posição")
+	if adicionar:
+		posicoes = st.session_state.minha_carteira
+		existente = next((p for p in posicoes if p["ticker"] == ticker), None)
+		if existente:
+			quantidade_anterior = existente["quantidade"]
+			quantidade_total = quantidade_anterior + float(quantidade)
+			existente["preco_medio"] = (
+				quantidade_anterior * existente["preco_medio"] + float(quantidade) * float(preco_medio)
+			) / quantidade_total
+			existente["quantidade"] = quantidade_total
+		else:
+			posicoes.append({"ticker": ticker, "quantidade": float(quantidade), "preco_medio": float(preco_medio)})
+		st.session_state.minha_carteira = posicoes
+		st.success("Posição adicionada à carteira.")
+
+	st.divider()
+	st.subheader("Importar ou exportar carteira")
+	c1, c2 = st.columns(2)
+	with c1:
+		arquivo = st.file_uploader("Carregar carteira em CSV", type=["csv"], key="upload_carteira_csv")
+		if st.button("Importar CSV", disabled=arquivo is None):
+			try:
+				importada = pd.read_csv(arquivo, sep=None, engine="python", decimal=",")
+				importada.columns = [str(c).strip().lower() for c in importada.columns]
+				requeridas = {"ticker", "quantidade", "preco_medio"}
+				if not requeridas.issubset(importada.columns):
+					st.error("CSV precisa conter as colunas ticker, quantidade e preco_medio.")
+				else:
+					posicoes = []
+					for _, linha in importada.iterrows():
+						t = normalizar(str(linha["ticker"]))
+						q = numero(linha["quantidade"])
+						pm = numero(linha["preco_medio"])
+						if t and q and q > 0 and pm and pm > 0:
+							posicoes.append({"ticker": t, "quantidade": q, "preco_medio": pm})
+					st.session_state.minha_carteira = posicoes
+					st.success(f"{len(posicoes)} posição(ões) importada(s).")
+			except Exception as erro:
+				st.error(f"Não foi possível importar o CSV: {erro}")
+	with c2:
+		csv_carteira = pd.DataFrame(st.session_state.minha_carteira, columns=["ticker", "quantidade", "preco_medio"])
+		st.download_button("Baixar minha carteira (CSV)", csv_carteira.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+			file_name="minha_carteira.csv", mime="text/csv", disabled=csv_carteira.empty)
+
+	if not st.session_state.minha_carteira:
+		st.info("Sua carteira ainda está vazia. Adicione uma posição ou importe um CSV.")
+		return
+	st.divider()
+	st.subheader("Minhas posições")
+	linhas, patrimonio, custo, dividendos_estimados = [], 0.0, 0.0, 0.0
+	for posicao in st.session_state.minha_carteira:
+		t = posicao["ticker"]
+		try:
+			r = resultados.get(t) or buscar_dados(t)
+			preco_atual = r["preco"]
+			valor_atual = preco_atual * posicao["quantidade"]
+			valor_custo = posicao["preco_medio"] * posicao["quantidade"]
+			lucro = valor_atual - valor_custo
+			dy = r.get("dividendYield") or 0.0
+			div_anual = valor_atual * max(0.0, dy)
+			patrimonio += valor_atual
+			custo += valor_custo
+			dividendos_estimados += div_anual
+			linhas.append({"Ticker": t.replace(".SA", ""), "Setor": r.get("setor", "Não informado"),
+				"Quantidade": posicao["quantidade"], "Preço Médio": posicao["preco_medio"],
+				"Preço Atual": preco_atual, "Valor Atual": valor_atual,
+				"Lucro/Prejuízo": lucro, "DY Atual (%)": dy * 100})
+		except Exception:
+			st.warning(f"Não foi possível atualizar {t}; posição mantida no CSV e na sessão.")
+	if not linhas:
+		return
+	lucro_total = patrimonio - custo
+	retorno = lucro_total / custo * 100 if custo else 0.0
+	m1, m2, m3, m4 = st.columns(4)
+	m1.metric("Patrimônio Total Atual", brl(patrimonio))
+	m2.metric("Lucro/Prejuízo", brl(lucro_total), f"{retorno:+.2f}%")
+	m3.metric("Dividendos Anuais Estimados", brl(dividendos_estimados))
+	m4.metric("Renda Mensal Estimada", brl(dividendos_estimados / 12))
+	tabela = pd.DataFrame(linhas)
+	st.dataframe(tabela, hide_index=True, width="stretch", column_config={
+		"Quantidade": st.column_config.NumberColumn(format="%.4f"),
+		**{c: st.column_config.NumberColumn(format="R$ %.2f") for c in ["Preço Médio", "Preço Atual", "Valor Atual", "Lucro/Prejuízo"]},
+		"DY Atual (%)": st.column_config.NumberColumn(format="%.2f%%"),
+	})
+	figura = go.Figure(go.Pie(labels=tabela["Setor"], values=tabela["Valor Atual"], hole=0.58,
+		textinfo="label+percent", hovertemplate="%{label}<br>R$ %{value:,.2f}<extra></extra>"))
+	figura.update_layout(title="Distribuição da carteira por setor", height=420)
+	st.plotly_chart(figura, width="stretch")
+	remover = st.multiselect("Selecionar posições para remover", [p["ticker"] for p in st.session_state.minha_carteira],
+		format_func=lambda t: t.replace(".SA", ""), key="remover_posicoes")
+	if st.button("Remover posições selecionadas") and remover:
+		st.session_state.minha_carteira = [p for p in st.session_state.minha_carteira if p["ticker"] not in remover]
+		st.rerun()
+	st.caption("Os dados ficam na sessão do Streamlit. Baixe o CSV para guardar uma cópia permanente.")
+
+
+def aba_simulador_renda_passiva():
+	st.subheader("Simulador de juros compostos")
+	c1, c2 = st.columns(2)
+	aporte_inicial = c1.number_input("Aporte Inicial (R$)", min_value=0.0, value=10000.0, step=1000.0)
+	aporte_mensal = c2.number_input("Aporte Mensal (R$)", min_value=0.0, value=500.0, step=100.0)
+	c3, c4 = st.columns(2)
+	taxa_anual = c3.number_input("Taxa / Dividend Yield Anual Esperado (%)", min_value=0.0, max_value=100.0, value=8.0, step=0.5)
+	anos = c4.number_input("Prazo (Anos)", min_value=1, max_value=60, value=20, step=1)
+	meses = int(anos) * 12
+	taxa_mensal = (1 + taxa_anual / 100) ** (1 / 12) - 1 if taxa_anual > 0 else 0.0
+	patrimonio = float(aporte_inicial)
+	historico = [{"Mês": 0, "Patrimônio": patrimonio, "Aportes acumulados": patrimonio}]
+	aportes_acumulados = patrimonio
+	for mes in range(1, meses + 1):
+		patrimonio = patrimonio * (1 + taxa_mensal) + float(aporte_mensal)
+		aportes_acumulados += float(aporte_mensal)
+		historico.append({"Mês": mes, "Patrimônio": patrimonio, "Aportes acumulados": aportes_acumulados})
+	projecao = pd.DataFrame(historico)
+	renda_mensal = patrimonio * (taxa_anual / 100) / 12
+	m1, m2, m3 = st.columns(3)
+	m1.metric("Patrimônio Projetado", brl(patrimonio))
+	m2.metric("Total Aportado", brl(aportes_acumulados))
+	m3.metric("Renda Passiva Mensal Estimada", brl(renda_mensal))
+	figura = go.Figure()
+	figura.add_trace(go.Scatter(x=projecao["Mês"], y=projecao["Patrimônio"], name="Patrimônio projetado", mode="lines"))
+	figura.add_trace(go.Scatter(x=projecao["Mês"], y=projecao["Aportes acumulados"], name="Aportes acumulados", mode="lines"))	
+	figura.update_layout(title="Evolução do patrimônio", xaxis_title="Meses", yaxis_title="Valor (R$)", hovermode="x unified", height=430)
+	st.plotly_chart(figura, width="stretch")
+	st.caption("Simulação matemática com taxa efetiva mensal equivalente à taxa anual informada; aportes no fim de cada mês. Não considera impostos, taxas, inflação ou oscilações dos ativos. A renda passiva é uma estimativa simples pelo DY anual informado.")
+
+
+
+# ---------------------- Renda Fixa ----------------------
+import json
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def buscar_taxas_bcb():
+    """Busca Selic meta (SGS 432) e IPCA acumulado em 12 meses (SGS 13522).
+    Retorna valores e avisos individualmente; a simulação continua com fallback
+    se a API estiver indisponível.
+    """
+    padroes = {"selic": 15.0, "ipca": 4.5}
+    saida = {"selic": padroes["selic"], "ipca": padroes["ipca"],
+             "selic_ok": False, "ipca_ok": False, "avisos": []}
+    series = {"selic": "432", "ipca": "13522"}
+    for chave, codigo in series.items():
+        url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/1?formato=json"
+        try:
+            req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; SimuladorRendaFixa/1.0)"})
+            with urlopen(req, timeout=8) as resposta:
+                dados = json.loads(resposta.read().decode("utf-8"))
+            valor = float(str(dados[-1]["valor"]).replace(",", "."))
+            if not (0 < valor < 100):
+                raise ValueError("valor fora do intervalo esperado")
+            saida[chave] = valor
+            saida[chave + "_ok"] = True
+        except Exception as erro:
+            saida["avisos"].append(f"{chave.upper()}: API indisponível ({type(erro).__name__}); usando valor de referência de {padroes[chave]:.2f}% a.a.")
+    return saida
+
+
+def aliquota_ir(dias):
+    if dias <= 180:
+        return 0.225
+    if dias <= 360:
+        return 0.20
+    if dias <= 720:
+        return 0.175
+    return 0.15
+
+
+def simular_renda_fixa(valor_inicial, aporte_mensal, meses, selic, ipca,
+                       cdb_pct, lci_pct, ipca_real):
+    """Capitalização mensal por lotes, com IR regressivo por aporte.
+    Aportes entram no fim do mês. Para títulos do Tesouro estima custódia B3
+    de 0,20% a.a. sobre saldo acima de R$ 10 mil; não estima spread de compra,
+    taxa da instituição nem marcação a mercado.
+    """
+    cdi = max(0.0, selic - 0.10)  # aproximação operacional; CDI não é a Selic
+    taxas_anuais = {
+        "Poupança": (1 + (0.005 if selic > 8.5 else 0.70 * selic / 100 / 12)) ** 12 - 1,
+        "Tesouro Selic": selic / 100,
+        "CDB": (1 + cdi / 100) ** (cdb_pct / 100) - 1,
+        "LCI/LCA": (1 + cdi / 100) ** (lci_pct / 100) - 1,
+        "Tesouro IPCA+": (1 + ipca / 100) * (1 + ipca_real / 100) - 1,
+    }
+    taxas_mensais = {k: (1 + v) ** (1 / 12) - 1 for k, v in taxas_anuais.items()}
+    resultados, historicos = {}, {}
+    for nome, taxa_mensal in taxas_mensais.items():
+        lotes = []
+        if valor_inicial > 0:
+            lotes.append({"principal": float(valor_inicial), "saldo": float(valor_inicial), "idade": 0})
+        historico = [{"Mês": 0, "Saldo líquido": float(valor_inicial)}]
+        custo_total = 0.0
+        for mes in range(1, meses + 1):
+            for lote in lotes:
+                lote["saldo"] *= 1 + taxa_mensal
+                lote["idade"] += 1
+            if nome in ("Tesouro Selic", "Tesouro IPCA+"):
+                saldo_bruto = sum(l["saldo"] for l in lotes)
+                # Custódia anual estimada, cobrada mensalmente apenas acima da faixa isenta.
+                taxa_custodia = max(0.0, saldo_bruto - 10000.0) * ((1 + 0.002) ** (1 / 12) - 1)
+                if taxa_custodia:
+                    fator = max(0.0, (saldo_bruto - taxa_custodia) / saldo_bruto) if saldo_bruto else 1.0
+                    for lote in lotes:
+                        lote["saldo"] *= fator
+                    custo_total += taxa_custodia
+            if aporte_mensal > 0:
+                lotes.append({"principal": float(aporte_mensal), "saldo": float(aporte_mensal), "idade": 0})
+            principal_total = sum(l["principal"] for l in lotes)
+            saldo_bruto = sum(l["saldo"] for l in lotes)
+            imposto_estimado = 0.0
+            if nome not in ("Poupança", "LCI/LCA"):
+                for lote in lotes:
+                    ganho = max(0.0, lote["saldo"] - lote["principal"])
+                    imposto_estimado += ganho * aliquota_ir(lote["idade"] * 30)
+            historico.append({"Mês": mes, "Saldo líquido": max(0.0, saldo_bruto - imposto_estimado)})
+        principal_total = sum(l["principal"] for l in lotes)
+        saldo_bruto = sum(l["saldo"] for l in lotes)
+        imposto = 0.0
+        if nome not in ("Poupança", "LCI/LCA"):
+            for lote in lotes:
+                ganho = max(0.0, lote["saldo"] - lote["principal"])
+                imposto += ganho * aliquota_ir(lote["idade"] * 30)
+        saldo_liquido = max(0.0, saldo_bruto - imposto)
+        resultados[nome] = {
+            "investido": principal_total,
+            "rendimento": saldo_liquido - principal_total,
+            "imposto": imposto,
+            "custos": custo_total,
+            "saldo": saldo_liquido,
+            "bruto": saldo_bruto,
+        }
+        historicos[nome] = historico
+    return resultados, historicos, cdi
+
+
+def aba_renda_fixa():
+    st.subheader("Simulador e comparador de renda fixa")
+    st.caption("Compare cenários estimados com aportes mensais, tributação por lote e custos de custódia do Tesouro.")
+    taxas = buscar_taxas_bcb()
+    if taxas["avisos"]:
+        for aviso in taxas["avisos"]:
+            st.warning(aviso)
+    else:
+        st.success("Taxas de referência atualizadas pela API do Banco Central. Cache de 24 horas.")
+    st.caption("Fontes: BCB/SGS — Selic meta (série 432) e IPCA 12 meses (série 13522). O CDI é aproximado como Selic − 0,10 p.p.; ajuste manualmente se desejar.")
+
+    with st.expander("Taxas de mercado e premissas (editáveis)", expanded=True):
+        c1, c2, c3 = st.columns(3)
+        selic = c1.number_input("Meta Selic (% a.a.)", min_value=0.0, max_value=50.0, value=float(taxas["selic"]), step=0.25, key="rf_selic")
+        ipca = c2.number_input("IPCA 12 meses (%)", min_value=0.0, max_value=50.0, value=float(taxas["ipca"]), step=0.1, key="rf_ipca")
+        cdi_ref = max(0.0, selic - 0.10)
+        c3.metric("CDI estimado", f"{cdi_ref:.2f}% a.a.")
+        if st.button("Atualizar taxas do Banco Central", key="rf_atualizar_bcb"):
+            buscar_taxas_bcb.clear()
+            st.rerun()
+
+    st.markdown("#### Parâmetros do investimento")
+    c1, c2, c3 = st.columns(3)
+    inicial = c1.number_input("Valor inicial (R$)", min_value=0.0, value=10000.0, step=500.0, key="rf_inicial")
+    aporte = c2.number_input("Aporte mensal (R$)", min_value=0.0, value=500.0, step=50.0, key="rf_aporte")
+    prazo = c3.selectbox("Prazo", [6, 12, 24, 36, 60], index=2, format_func=lambda x: f"{x} meses", key="rf_prazo")
+    c4, c5, c6 = st.columns(3)
+    cdb_pct = c4.number_input("CDB (% do CDI)", min_value=0.0, max_value=300.0, value=100.0, step=1.0, key="rf_cdb")
+    lci_pct = c5.number_input("LCI/LCA (% do CDI)", min_value=0.0, max_value=300.0, value=90.0, step=1.0, key="rf_lci")
+    ipca_real = c6.number_input("Tesouro IPCA+ — taxa real (% a.a.)", min_value=0.0, max_value=30.0, value=6.5, step=0.1, key="rf_real")
+
+    resultados, historicos, cdi = simular_renda_fixa(float(inicial), float(aporte), int(prazo),
+        float(selic), float(ipca), float(cdb_pct), float(lci_pct), float(ipca_real))
+    melhor = max(resultados, key=lambda nome: resultados[nome]["saldo"])
+    total_aportado = float(inicial) + float(aporte) * int(prazo)
+    st.markdown("#### Resultado da comparação")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Total investido", brl(total_aportado))
+    m2.metric("Maior saldo líquido", brl(resultados[melhor]["saldo"]))
+    m3.metric("Melhor resultado", melhor)
+
+    figura = go.Figure()
+    for nome, serie in historicos.items():
+        df = pd.DataFrame(serie)
+        figura.add_trace(go.Scatter(x=df["Mês"], y=df["Saldo líquido"], name=nome, mode="lines",
+            line={"width": 3 if nome == melhor else 2}))
+    figura.update_layout(title="Evolução do patrimônio líquido", xaxis_title="Mês",
+        yaxis_title="Saldo líquido (R$)", hovermode="x unified", height=470,
+        paper_bgcolor="#09090B", plot_bgcolor="#09090B", font_color="#E4E4E7",
+        legend={"orientation": "h", "y": -0.2}, margin={"l": 10, "r": 10, "t": 55, "b": 75})
+    figura.update_xaxes(gridcolor="#27272A")
+    figura.update_yaxes(gridcolor="#27272A", tickprefix="R$ ", tickformat=",.2f")
+    st.plotly_chart(figura, width="stretch")
+
+    estilo = """
+    <style>
+    .rf-wrap{overflow-x:auto;border:1px solid #27272A;border-radius:12px;margin:8px 0 14px}
+    .rf-table{width:100%;border-collapse:collapse;min-width:760px;font-family:ui-sans-serif,system-ui,sans-serif}
+    .rf-table th{background:#052E1B;color:#00E676;padding:13px 12px;text-align:right;font-size:11px;letter-spacing:.07em;text-transform:uppercase;border-bottom:1px solid #166534;white-space:nowrap}
+    .rf-table th:first-child,.rf-table td:first-child{text-align:left}
+    .rf-table td{padding:13px 12px;color:#E4E4E7;text-align:right;font-size:13px;border-bottom:1px solid #27272A;white-space:nowrap}
+    .rf-table tr:last-child td{border-bottom:0}.rf-table tr:hover td{background:rgba(255,255,255,.035)}
+    .rf-table .winner td{background:rgba(0,230,118,.09);color:#86EFAC;font-weight:700}
+    .rf-table .produto{font-weight:800;color:#FAFAFA}
+    .rf-tag{color:#00E676;font-size:10px;margin-left:7px;letter-spacing:.05em}
+    </style>"""
+    partes = [estilo, '<div class="rf-wrap"><table class="rf-table"><thead><tr><th>Aplicação</th><th>Valor investido</th><th>Rendimento líquido</th><th>Imposto pago</th><th>Custos estimados</th><th>Saldo final líquido</th></tr></thead><tbody>']
+    for nome, r in sorted(resultados.items(), key=lambda item: item[1]["saldo"], reverse=True):
+        classe = "winner" if nome == melhor else ""
+        rotulo = html.escape(nome) + ('<span class="rf-tag">MAIOR RETORNO</span>' if nome == melhor else '')
+        partes.append(f'<tr class="{classe}"><td class="produto">{rotulo}</td><td>{brl(r["investido"])}</td><td>{brl(r["rendimento"])}</td><td>{brl(r["imposto"])}</td><td>{brl(r["custos"])}</td><td>{brl(r["saldo"])}</td></tr>')
+    partes.append('</tbody></table></div>')
+    st.markdown("".join(partes), unsafe_allow_html=True)
+    st.caption("IR aplicado por aporte/lote no resgate: 22,5% até 180 dias; 20% de 181 a 360; 17,5% de 361 a 720; 15% acima de 720 dias. Poupança e LCI/LCA consideradas isentas para pessoa física.")
+    st.caption("Premissas e limitações: aportes no fim de cada mês; prazo de cada aporte considerado em blocos de 30 dias; poupança estimada sem TR (0,5% a.m. quando Selic > 8,5% a.a.; caso contrário, 70% da Selic/12); CDI aproximado pela Selic menos 0,10 p.p.; Tesouro com custódia B3 estimada em 0,20% a.a. sobre saldo acima de R$ 10 mil. Não inclui spread, taxas da instituição, come-cotas (não aplicável aos produtos listados), oscilação de preço/venda antecipada ou mudanças futuras nas taxas. Tesouro IPCA+ pode oscilar por marcação a mercado; resultado representa carregamento até o vencimento, não cotação de venda antecipada.")
+
+
+# ---------------------- Calendário Econômico ----------------------
+FUSO_BRASILIA = timezone(timedelta(hours=-3), "BRT")
+URL_CALENDARIO_FF = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+TRADUCOES_EVENTOS = {
+    "interest rate": "Taxa de Juros", "interest rate decision": "Decisão da Taxa de Juros",
+    "CPI": "Inflação CPI", "core CPI": "Núcleo do CPI", "non-farm payrolls": "Payroll",
+    "nonfarm payrolls": "Payroll", "GDP": "PIB", "gross domestic product": "PIB",
+    "unemployment rate": "Taxa de Desemprego", "employment change": "Variação do Emprego",
+    "retail sales": "Vendas no Varejo", "PPI": "Inflação ao Produtor (PPI)",
+    "PMI": "Índice de Gerentes de Compras (PMI)", "consumer confidence": "Confiança do Consumidor",
+    "FOMC": "Comitê de Política Monetária do Fed (FOMC)", "Fed Chair": "Presidente do Fed",
+    "central bank": "Banco Central", "trade balance": "Balança Comercial",
+    "industrial production": "Produção Industrial", "jobless claims": "Pedidos de Seguro-Desemprego",
+    "initial jobless claims": "Pedidos Iniciais de Seguro-Desemprego",
+    "building permits": "Licenças para Construção", "housing starts": "Início de Construções",
+    "BoE": "Banco da Inglaterra", "ECB": "Banco Central Europeu", "BoJ": "Banco do Japão",
+}
+
+
+def traduzir_evento(nome):
+    texto = str(nome or "Evento econômico")
+    for original, traducao in sorted(TRADUCOES_EVENTOS.items(), key=lambda x: len(x[0]), reverse=True):
+        texto = re.sub(re.escape(original), traducao, texto, flags=re.IGNORECASE)
+    return texto
+
+
+def converter_horario_evento(valor):
+    """Converte timestamps ISO com offset (UTC/EST/EDT) para Brasília."""
+    if not valor or str(valor).strip().lower() in ("all day", "tentative", ""):
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            # O feed pode entregar hora sem offset; nesse caso considera UTC.
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(FUSO_BRASILIA)
+    except (TypeError, ValueError):
+        return None
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def buscar_eventos_economicos_semana():
+    """Busca o calendário público Forex Factory; mantém a tela funcional sem rede."""
+    req = Request(URL_CALENDARIO_FF, headers={"User-Agent": "Mozilla/5.0 (compatible; CalendarioEconomico/1.0)", "Accept": "application/json, application/xml"})
+    with urlopen(req, timeout=12) as resposta:
+        conteudo = resposta.read().decode("utf-8", errors="replace")
+    try:
+        bruto = json.loads(conteudo)
+        if isinstance(bruto, dict):
+            bruto = bruto.get("events", bruto.get("data", []))
+    except json.JSONDecodeError:
+        # Compatibilidade caso o provedor responda XML em vez de JSON.
+        raiz = ET.fromstring(conteudo)
+        bruto = []
+        for item in raiz.findall(".//event"):
+            bruto.append({
+                "title": item.findtext("title") or item.findtext("name"),
+                "country": item.findtext("country"), "date": item.findtext("date") or item.findtext("datetime"),
+                "impact": item.findtext("impact"), "forecast": item.findtext("forecast"),
+                "previous": item.findtext("previous"), "actual": item.findtext("actual"),
+            })
+    eventos = []
+    for item in bruto or []:
+        if not isinstance(item, dict):
+            continue
+        horario = converter_horario_evento(item.get("date") or item.get("datetime"))
+        if horario is None:
+            continue
+        pais = str(item.get("country") or item.get("currency") or "").upper()
+        moeda = {"UNITED STATES": "USD", "US": "USD", "USA": "USD", "EU": "EUR", "EUROZONE": "EUR", "BRAZIL": "BRL", "BR": "BRL"}.get(pais, pais[:3])
+        impacto_raw = str(item.get("impact") or "").lower()
+        impacto = "Alto" if "high" in impacto_raw else ("Médio" if "medium" in impacto_raw else "Baixo")
+        eventos.append({
+            "data": horario.date(), "horario": horario.strftime("%H:%M"), "moeda": moeda,
+            "pais": pais, "nome": traduzir_evento(item.get("title") or item.get("name")),
+            "impacto": impacto, "atual": item.get("actual") or "—",
+            "projecao": item.get("forecast") or "—", "anterior": item.get("previous") or "—",
+            "origem": "Forex Factory",
+        })
+    return eventos
+
+
+def adicionar_eventos_brl():
+    with st.expander("＋ Adicionar / consultar eventos do Brasil (BRL)", expanded=False):
+        st.caption("Inclua datas oficiais de Copom/Selic, IPCA, IBC-Br, Boletim Focus ou outros compromissos econômicos brasileiros. Os eventos adicionados ficam disponíveis nesta sessão.")
+        with st.form("form_evento_brl", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            data_evento = c1.date_input("Data do evento", value=date.today(), key="cal_brl_data")
+            hora_evento = c2.time_input("Horário de Brasília", value=datetime.now().replace(hour=9, minute=0, second=0, microsecond=0).time(), key="cal_brl_hora")
+            nome_evento = st.text_input("Evento", placeholder="Ex.: IPCA — divulgação mensal", key="cal_brl_nome")
+            c3, c4 = st.columns(2)
+            impacto_evento = c3.selectbox("Impacto", ["Alto", "Médio", "Baixo"], key="cal_brl_impacto")
+            valor_evento = c4.text_input("Atual / projeção / anterior (opcional)", placeholder="Ex.: 0,45% / 0,40% / 0,38%")
+            enviado = st.form_submit_button("Adicionar evento BRL")
+            if enviado:
+                if nome_evento.strip():
+                    st.session_state.setdefault("cal_eventos_brl", []).append({
+                        "data": data_evento, "horario": hora_evento.strftime("%H:%M"), "moeda": "BRL",
+                        "pais": "BRASIL", "nome": traduzir_evento(nome_evento.strip()), "impacto": impacto_evento,
+                        "atual": valor_evento.strip() or "—", "projecao": "—", "anterior": "—", "origem": "Adicionado por você",
+                    })
+                    st.success("Evento BRL adicionado.")
+                else:
+                    st.warning("Informe o nome do evento.")
+        cadastrados = st.session_state.get("cal_eventos_brl", [])
+        if cadastrados:
+            st.write("**Eventos BRL cadastrados nesta sessão**")
+            for i, evento in enumerate(cadastrados):
+                c1, c2 = st.columns([5, 1])
+                c1.caption(f"{evento['data'].strftime('%d/%m/%Y')} · {evento['horario']} · {evento['nome']}")
+                if c2.button("Remover", key=f"cal_remover_{i}"):
+                    cadastrados.pop(i)
+                    st.rerun()
+
+
+def renderizar_cartao_evento(evento):
+    impacto = evento.get("impacto", "Baixo")
+    nivel = {"Alto": 3, "Médio": 2, "Baixo": 1}.get(impacto, 1)
+    touros = "".join('<span class="touro ativo">🐂</span>' if i < nivel else '<span class="touro inativo">🐂</span>' for i in range(3))
+    atual = html.escape(str(evento.get("atual", "—")))
+    projecao = html.escape(str(evento.get("projecao", "—")))
+    anterior = html.escape(str(evento.get("anterior", "—")))
+    cor_atual = "#E5E7EB"
+    try:
+        a = float(re.sub(r"[^0-9,.-]", "", atual).replace(".", "").replace(",", "."))
+        ptxt = re.sub(r"[^0-9,.-]", "", projecao).replace(".", "").replace(",", ".")
+        p = float(ptxt) if ptxt else None
+        if p is not None and a != p:
+            cor_atual = "#00E676" if a > p else "#FF5252"
+    except (ValueError, TypeError):
+        pass
+    nome = html.escape(str(evento.get("nome", "Evento econômico")))
+    moeda = html.escape(str(evento.get("moeda", "—")))
+    horario = html.escape(str(evento.get("horario", "—")))
+    origem = html.escape(str(evento.get("origem", "Forex Factory")))
+    return f"""<div class="cal-evento"><div class="cal-lateral"><div class="cal-hora">{horario}</div><div class="cal-moeda">{moeda}</div><div class="cal-touros">{touros}</div></div><div class="cal-conteudo"><div class="cal-nome">{nome}</div><div class="cal-valores"><span>Atual: <b style="color:{cor_atual}">{atual}</b></span><span>Proj.: <b>{projecao}</b></span><span>Anterior: <b>{anterior}</b></span></div><div class="cal-origem">{origem}</div></div></div>"""
+
+
+def aba_calendario():
+    st.subheader("Calendário Econômico")
+    st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Atualização automática a cada 30 minutos.")
+    css = """<style>
+.cal-evento{display:flex;gap:18px;align-items:center;background:#111827;border:1px solid #263244;border-radius:10px;padding:14px 16px;margin:8px 0;color:#E5E7EB}
+.cal-lateral{width:104px;min-width:104px;border-right:1px solid #334155;padding-right:12px;text-align:center}
+.cal-hora{font-size:20px;font-weight:800;color:#F9FAFB;font-variant-numeric:tabular-nums}
+.cal-moeda{font-size:12px;font-weight:800;color:#93C5FD;margin-top:3px;letter-spacing:.08em}
+.cal-touros{white-space:nowrap;margin-top:5px;font-size:13px}.touro.ativo{filter:none;opacity:1}.touro.inativo{filter:grayscale(1);opacity:.22}
+.cal-conteudo{min-width:0;flex:1}.cal-nome{font-size:15px;font-weight:750;color:#F9FAFB;line-height:1.35}
+.cal-valores{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px;color:#9CA3AF}.cal-valores b{color:#D1D5DB;font-weight:700}
+.cal-origem{font-size:10px;color:#64748B;margin-top:6px}
+@media(max-width:520px){.cal-evento{gap:10px;padding:12px 10px}.cal-lateral{width:78px;min-width:78px;padding-right:8px}.cal-hora{font-size:17px}.cal-nome{font-size:14px}.cal-valores{gap:7px;font-size:11px}}
+</style>"""
+    st.markdown(css, unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    periodo = c1.selectbox("Período", ["Hoje", "Amanhã", "Esta Semana"], key="cal_periodo")
+    pais = c2.selectbox("Moeda / País", ["Todas", "EUA (USD)", "Brasil (BRL)", "Zona do Euro (EUR)"], key="cal_pais")
+    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)"], key="cal_impacto")
+    adicionar_eventos_brl()
+    try:
+        eventos = buscar_eventos_economicos_semana()
+        st.caption("Fonte de eventos internacionais: feed público do Forex Factory.")
+    except Exception as erro:
+        eventos = []
+        st.warning(f"Não foi possível atualizar o feed Forex Factory agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
+    eventos += st.session_state.get("cal_eventos_brl", [])
+    hoje = datetime.now(FUSO_BRASILIA).date()
+    if periodo == "Hoje":
+        eventos = [e for e in eventos if e["data"] == hoje]
+    elif periodo == "Amanhã":
+        eventos = [e for e in eventos if e["data"] == hoje + timedelta(days=1)]
+    else:
+        inicio_semana = hoje - timedelta(days=hoje.weekday())
+        fim_semana = inicio_semana + timedelta(days=6)
+        eventos = [e for e in eventos if inicio_semana <= e["data"] <= fim_semana]
+    mapa_moedas = {"EUA (USD)": "USD", "Brasil (BRL)": "BRL", "Zona do Euro (EUR)": "EUR"}
+    if pais != "Todas":
+        eventos = [e for e in eventos if e.get("moeda") == mapa_moedas[pais]]
+    if impacto_filtro == "Alto Impacto (3 Touros)":
+        eventos = [e for e in eventos if e.get("impacto") == "Alto"]
+    eventos.sort(key=lambda e: (e["data"], e.get("horario", "23:59"), e.get("nome", "")))
+    if not eventos:
+        st.info("Nenhum evento encontrado para os filtros selecionados. Você pode cadastrar divulgações brasileiras na seção acima.")
+        return
+    dia_atual = None
+    for evento in eventos:
+        if evento["data"] != dia_atual:
+            dia_atual = evento["data"]
+            rotulo = "Hoje" if dia_atual == hoje else ("Amanhã" if dia_atual == hoje + timedelta(days=1) else dia_atual.strftime("%A, %d/%m/%Y"))
+            dias_pt = {"Monday": "Segunda-feira", "Tuesday": "Terça-feira", "Wednesday": "Quarta-feira", "Thursday": "Quinta-feira", "Friday": "Sexta-feira", "Saturday": "Sábado", "Sunday": "Domingo"}
+            if "," in rotulo:
+                nome_dia, data_txt = rotulo.split(",", 1)
+                rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
+            st.markdown(f"#### {rotulo}")
+        st.markdown(renderizar_cartao_evento(evento), unsafe_allow_html=True)
+    st.caption(f"{len(eventos)} evento(s) exibido(s). Valores de Atual/Projeção/Anterior dependem da disponibilidade no feed.")
 
 
 def main():
 	barra_lateral()
 	cabecalho()
-	painel_resumo(st.session_state.tickers)
 	resultados = carregar_acoes(st.session_state.tickers)
+	variacoes = painel_resumo(st.session_state.tickers)
+	painel_radar(resultados, variacoes)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias"])
+		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário"])
 	with abas[0]:
 		aba_ranking(resultados)
 	with abas[1]:
@@ -903,6 +1468,14 @@ def main():
 		aba_fiis()
 	with abas[6]:
 		aba_noticias()
+	with abas[7]:
+		aba_minha_carteira(resultados)
+	with abas[8]:
+		aba_simulador_renda_passiva()
+	with abas[9]:
+		aba_renda_fixa()
+	with abas[10]:
+		aba_calendario()
 
 
 main()
