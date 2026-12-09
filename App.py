@@ -877,34 +877,44 @@ def painel_radar(resultados, variacoes):
 				tecnicos.append((ticker.replace(".SA", ""), preco, teto))
 		except Exception:
 			continue
-	st.markdown("### 🎯 Radar de Oportunidades")
-		
-	c1, c2 = st.columns(2)
-	with c1:
-		st.markdown("**🟢 Oportunidades Fundamentalistas**")
-		if fundamentalistas:
-			for ticker, nota, variacao in sorted(fundamentalistas, key=lambda x: x[1], reverse=True):
-				st.markdown(
-					f'<span style="display:inline-block;background:#14532d;color:#dcfce7;'
-					f'padding:6px 9px;border-radius:7px;margin:3px;font-size:0.82rem">'
-					f'{html.escape(ticker)} · Nota {nota:.1f} · {pct(variacao)}</span>',
-					unsafe_allow_html=True,
-				)
-		else:
-			st.caption("Nenhuma ação atende aos critérios neste momento.")
-	with c2:
-		st.markdown("**🔵🟡 Gatilhos Técnicos — próximos do Teto Barsi (±5%)**")
-		if tecnicos:
-			for ticker, preco, teto in sorted(tecnicos, key=lambda x: abs(x[1] / x[2] - 1)):
-				st.markdown(
-					f'<span style="display:inline-block;background:#1e3a8a;color:#fef3c7;'
-					f'padding:6px 9px;border-radius:7px;margin:3px;font-size:0.82rem">'
-					f'{html.escape(ticker)} · Atual {brl(preco)} · Teto {brl(teto)}</span>',
-					unsafe_allow_html=True,
-				)
-		else:
-			st.caption("Nenhuma ação está a até 5% do Teto Barsi calculado.")
-	st.caption("Radar automático e informativo: não representa recomendação de compra ou venda.")
+	# Bloco visual do radar: cartão compacto integrado à paleta do terminal.
+	chips_fundamentalistas = "".join(
+		f'<span class="radar-chip radar-chip-fund">{html.escape(ticker)} · Nota {nota:.1f} · {pct(variacao)}</span>'
+		for ticker, nota, variacao in sorted(fundamentalistas, key=lambda x: x[1], reverse=True)
+	)
+	chips_tecnicos = "".join(
+		f'<span class="radar-chip radar-chip-barsi">{html.escape(ticker)} · Atual {brl(preco)} · Teto {brl(teto)}</span>'
+		for ticker, preco, teto in sorted(tecnicos, key=lambda x: abs(x[1] / x[2] - 1))
+	)
+	if not chips_fundamentalistas:
+		chips_fundamentalistas = '<span class="radar-empty">Nenhuma ação atende aos critérios neste momento.</span>'
+	if not chips_tecnicos:
+		chips_tecnicos = '<span class="radar-empty">Nenhuma ação está a até 5% do Teto Barsi calculado.</span>'
+	st.markdown(
+		'''<style>
+		.radar-card { background:#111827; border:1px solid #1F2937; border-radius:10px; padding:10px 12px; margin:8px 0 4px 0; }
+		.radar-heading { display:flex; align-items:center; gap:9px; margin:0 0 11px 0; color:#F9FAFB; font-size:12px; font-weight:800; letter-spacing:1.15px; text-transform:uppercase; }
+		.radar-heading-bar { width:3px; height:17px; border-radius:3px; background:linear-gradient(180deg,#00E676 0%,#FACC15 100%); flex:0 0 3px; }
+		.radar-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+		.radar-label { color:#CBD5E1; font-size:11px; font-weight:800; letter-spacing:.65px; text-transform:uppercase; margin:0 0 7px 0; }
+		.radar-chips { display:flex; flex-wrap:wrap; gap:6px; }
+		.radar-chip { display:inline-block; background:#0B0F19; border:1px solid; border-radius:7px; padding:6px 9px; margin:0; font-size:12px; line-height:1.35; color:#F9FAFB; }
+		.radar-chip-fund { border-color:#00E676; box-shadow:inset 0 0 0 1px rgba(0,230,118,.08); }
+		.radar-chip-barsi { border-color:#FACC15; color:#FDE68A; }
+		.radar-empty { color:#9CA3AF; font-size:12px; }
+		.radar-note { color:#9CA3AF; font-size:10px; margin-top:9px; }
+		@media(max-width:640px) { .radar-grid { grid-template-columns:1fr; gap:11px; } }
+		</style>
+		<div class="radar-card">
+		  <div class="radar-heading"><span class="radar-heading-bar"></span>RADAR DE OPORTUNIDADES</div>
+		  <div class="radar-grid">
+		    <section><div class="radar-label">Oportunidades Fundamentalistas</div><div class="radar-chips">''' + chips_fundamentalistas + '''</div></section>
+		    <section><div class="radar-label">Próximos do Teto Barsi (±5%)</div><div class="radar-chips">''' + chips_tecnicos + '''</div></section>
+		  </div>
+		  <div class="radar-note">Radar automático e informativo: não representa recomendação de compra ou venda.</div>
+		</div>''',
+		unsafe_allow_html=True,
+	)
 
 
 def inicializar_carteira():
