@@ -628,9 +628,153 @@ def aba_noticias():
 		st.caption(n["data"])
 
 
+CSS_RESUMO = """
+<style>
+.resumo-cartoes { display: flex; gap: 8px; margin-bottom: 14px; }
+.cartao {
+	flex: 1 1 0; min-width: 0; background: #18181B; border: 1px solid #27272A;
+	border-radius: 10px; padding: 10px 10px 9px 10px;
+}
+.cartao .rot {
+	color: #A1A1AA; font-size: 0.68rem; letter-spacing: 0.06em;
+	text-transform: uppercase; white-space: nowrap;
+}
+.cartao .val {
+	color: #FAFAFA; font-size: 1.05rem; font-weight: 700; margin-top: 3px;
+	white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cartao .var { font-size: 0.78rem; font-weight: 700; margin-top: 2px; white-space: nowrap; }
+.alta { color: #00E676; }
+.baixa { color: #EF4444; }
+.nd { color: #71717A; }
+.fila-titulo {
+	color: #FACC15; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
+	text-transform: uppercase; margin: 6px 0 6px 0;
+}
+.fila { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+.item { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.item .tk { color: #E4E4E7; font-size: 0.72rem; font-weight: 600; }
+.pilula {
+	width: 100%; text-align: center; font-size: 0.74rem; font-weight: 800;
+	padding: 5px 0; border-radius: 6px; white-space: nowrap;
+}
+.pilula.alta { background: #10B981; color: #09090B; }
+.pilula.baixa { background: #EF4444; color: #FFFFFF; }
+.resumo-nota { color: #71717A; font-size: 0.68rem; margin-bottom: 8px; }
+</style>
+"""
+
+# nome, símbolo no Yahoo, casas decimais, prefixo
+INDICES_RESUMO = [
+	("Ibovespa", "^BVSP", 0, ""),
+	("Dólar", "USDBRL=X", 4, "R$ "),
+	("S&P 500", "^GSPC", 2, ""),
+]
+
+
+def pct(valor):
+	return f"{valor:+.2f}%".replace(".", ",")
+
+
+def num_ptbr(valor, casas):
+	return f"{valor:,.{casas}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def buscar_indices():
+	resultado = {}
+	for _, simbolo, _, _ in INDICES_RESUMO:
+		try:
+			fechamento = yf.Ticker(simbolo).history(period="5d")["Close"].dropna()
+			if len(fechamento) >= 2:
+				resultado[simbolo] = (
+					float(fechamento.iloc[-1]),
+					(float(fechamento.iloc[-1]) / float(fechamento.iloc[-2]) - 1) * 100,
+				)
+		except Exception:
+			continue
+	if not resultado:
+		raise ValueError("Sem dados de índices")
+	return resultado
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def buscar_variacoes(tickers):
+	dados = yf.download(list(tickers), period="5d", progress=False,
+		group_by="ticker", threads=True)
+	variacoes = {}
+	for ticker in tickers:
+		try:
+			fechamento = dados[ticker]["Close"].dropna()
+			if len(fechamento) >= 2:
+				variacoes[ticker.replace(".SA", "")] = (
+					float(fechamento.iloc[-1]) / float(fechamento.iloc[-2]) - 1
+				) * 100
+		except Exception:
+			continue
+	if not variacoes:
+		raise ValueError("Sem variações")
+	return variacoes
+
+
+def html_cartoes(indices):
+	partes = ['<div class="resumo-cartoes">']
+	for nome, simbolo, casas, prefixo in INDICES_RESUMO:
+		if simbolo in indices:
+			preco, variacao = indices[simbolo]
+			classe = "alta" if variacao >= 0 else "baixa"
+			seta = "▲" if variacao >= 0 else "▼"
+			valor = prefixo + num_ptbr(preco, casas)
+			variacao_html = f'<div class="var {classe}">{seta} {pct(variacao)}</div>'
+		else:
+			valor = "N/D"
+			variacao_html = '<div class="var nd">sem dado</div>'
+		partes.append(
+			f'<div class="cartao"><div class="rot">{nome}</div>'
+			f'<div class="val">{valor}</div>{variacao_html}</div>'
+		)
+	partes.append("</div>")
+	return "".join(partes)
+
+
+def html_fila(titulo, itens, classe):
+	if not itens:
+		return f'<div class="fila-titulo">{titulo}</div><div class="resumo-nota">Sem dados agora.</div>'
+	pilulas = "".join(
+		f'<div class="item"><span class="tk">{ticker}</span>'
+		f'<span class="pilula {classe}">{pct(variacao)}</span></div>'
+		for ticker, variacao in itens
+	)
+	return f'<div class="fila-titulo">{titulo}</div><div class="fila">{pilulas}</div>'
+
+
+def painel_resumo(tickers):
+	try:
+		indices = buscar_indices()
+	except Exception:
+		indices = {}
+	try:
+		variacoes = buscar_variacoes(tuple(tickers))
+	except Exception:
+		variacoes = {}
+	ordenadas = sorted(variacoes.items(), key=lambda par: par[1], reverse=True)
+	altas = [par for par in ordenadas if par[1] > 0][:5]
+	baixas = [par for par in reversed(ordenadas) if par[1] < 0][:5]
+	st.markdown(
+		CSS_RESUMO
+		+ html_cartoes(indices)
+		+ html_fila("Maiores altas do dia", altas, "alta")
+		+ html_fila("Maiores baixas do dia", baixas, "baixa")
+		+ '<div class="resumo-nota">Variação do último pregão disponível no Yahoo Finance, '
+		+ "com possível atraso. Atualiza a cada 5 minutos.</div>",
+		unsafe_allow_html=True,
+	)
+
+
 def main():
 	barra_lateral()
 	cabecalho()
+	painel_resumo(st.session_state.tickers)
 	resultados = carregar_acoes(st.session_state.tickers)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
 		"Day Trade", "FIIs", "Notícias"])
