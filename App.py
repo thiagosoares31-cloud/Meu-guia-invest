@@ -132,12 +132,23 @@ def buscar_dados(ticker):
 	dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
 	# O Yahoo entrega estes dois em percentual
 	if dados["dividendYield"] is not None:
-		dados["dividendYield"] /= 100
+		# O Yahoo normalmente entrega DY como fração (0,05 = 5%); normaliza
+		# também respostas em percentual inteiro (5 = 5%).
+		if dados["dividendYield"] > 1:
+			dados["dividendYield"] /= 100
 	else:
 		dados["dividendYield"] = numero(info.get("trailingAnnualDividendYield"))
 	if dados["debtToEquity"] is not None:
 		dados["debtToEquity"] /= 100
 	setor = info.get("sector")
+	data_ultimo_dividendo = info.get("lastDividendDate")
+	if data_ultimo_dividendo is not None:
+		try:
+			data_ultimo_dividendo = pd.to_datetime(
+				data_ultimo_dividendo, unit="s" if isinstance(data_ultimo_dividendo, (int, float)) else None
+			).strftime("%d/%m/%Y")
+		except Exception:
+			data_ultimo_dividendo = "N/D"
 	dados.update({
 		"nome": info.get("longName") or info.get("shortName") or ticker,
 		"preco": preco,
@@ -145,6 +156,8 @@ def buscar_dados(ticker):
 		"vpa": numero(info.get("bookValue")),
 		"setor": SETORES_PT.get(setor, setor or "Não informado"),
 		"banco": "bank" in str(info.get("industry", "")).lower(),
+		"data_ultimo_dividendo": data_ultimo_dividendo or "N/D",
+		"valor_ultimo_dividendo": numero(info.get("lastDividendValue")),
 	})
 	return dados
 
@@ -385,13 +398,16 @@ def aba_preco_teto(resultados):
 				graham = (22.5 * lpa * vpa) ** 0.5
 			linhas.append({
 				"Ticker": ticker.replace(".SA", ""), "Cotação": preco,
-				"Dividendo 12m": dividendo, "Teto Barsi": barsi,
+				"Dividendo 12m": dividendo,
+				"Data Último Dividendo": r.get("data_ultimo_dividendo", "N/D"),
+				"Valor Último Dividendo": r.get("valor_ultimo_dividendo"),
+				"Teto Barsi": barsi,
 				"Margem Barsi (%)": (barsi - preco) / barsi * 100 if barsi else None,
 				"LPA": lpa, "VPA": vpa, "Valor Graham": graham,
 				"Margem Graham (%)": (graham - preco) / graham * 100 if graham else None,
 			})
 	tabela = pd.DataFrame(linhas)
-	numericas = [c for c in tabela.columns if c != "Ticker"]
+	numericas = [c for c in tabela.columns if c not in ("Ticker", "Data Último Dividendo")]
 	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
 
 	def destacar(linha):
@@ -687,7 +703,7 @@ CSS_RESUMO = """
 <style>
 .resumo-cartoes {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(5, minmax(0, 1fr));
 	gap: 8px;
 	margin-bottom: 14px;
 	width: 100%;
@@ -723,11 +739,11 @@ CSS_RESUMO = """
 .pilula.baixa { background: #EF4444; color: #FFFFFF; }
 .resumo-nota { color: #71717A; font-size: 0.68rem; margin-bottom: 8px; }
 @media (max-width: 520px) {
-	.resumo-cartoes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
-	.cartao { padding: 8px 6px 7px; border-radius: 8px; }
-	.cartao .rot { font-size: 0.58rem; letter-spacing: 0.02em; }
-	.cartao .val { font-size: clamp(0.72rem, 3.2vw, 0.95rem); }
-	.cartao .var { font-size: 0.66rem; }
+	.resumo-cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+	.cartao { padding: 8px 7px 7px; border-radius: 8px; }
+	.cartao .rot { font-size: 0.62rem; letter-spacing: 0.02em; }
+	.cartao .val { font-size: clamp(0.78rem, 3.5vw, 0.98rem); }
+	.cartao .var { font-size: 0.68rem; }
 }
 </style>
 """
@@ -737,6 +753,8 @@ INDICES_RESUMO = [
 	("Ibovespa", "^BVSP", 0, ""),
 	("Dólar", "USDBRL=X", 4, "R$ "),
 	("S&P 500", "^GSPC", 2, ""),
+	("Brent", "BZ=F", 2, "US$ "),
+	("Bitcoin", "BTC-USD", 0, "US$ "),
 ]
 
 
@@ -837,15 +855,210 @@ def painel_resumo(tickers):
 		+ "com possível atraso. Atualiza a cada 5 minutos.</div>",
 		unsafe_allow_html=True,
 	)
+	return variacoes
+
+
+def calcular_preco_teto_barsi(ticker):
+	dividendo = dividendos_12m(ticker)
+	return dividendo / 0.06 if dividendo is not None and dividendo > 0 else None
+
+
+def painel_radar(resultados, variacoes):
+	fundamentalistas = []
+	tecnicos = []
+	for ticker, r in resultados.items():
+		variacao = variacoes.get(ticker.replace(".SA", ""))
+		if r.get("nota") is not None and r["nota"] >= 7.5 and variacao is not None and variacao < -1.5:
+			fundamentalistas.append((ticker.replace(".SA", ""), r["nota"], variacao))
+		try:
+			teto = calcular_preco_teto_barsi(ticker)
+			preco = r.get("preco")
+			if teto and preco and teto > 0 and abs(preco / teto - 1) <= 0.05:
+				tecnicos.append((ticker.replace(".SA", ""), preco, teto))
+		except Exception:
+			continue
+	st.markdown("### 🎯 Radar de Oportunidades")
+		
+	c1, c2 = st.columns(2)
+	with c1:
+		st.markdown("**🟢 Oportunidades Fundamentalistas**")
+		if fundamentalistas:
+			for ticker, nota, variacao in sorted(fundamentalistas, key=lambda x: x[1], reverse=True):
+				st.markdown(
+					f'<span style="display:inline-block;background:#14532d;color:#dcfce7;'
+					f'padding:6px 9px;border-radius:7px;margin:3px;font-size:0.82rem">'
+					f'{html.escape(ticker)} · Nota {nota:.1f} · {pct(variacao)}</span>',
+					unsafe_allow_html=True,
+				)
+		else:
+			st.caption("Nenhuma ação atende aos critérios neste momento.")
+	with c2:
+		st.markdown("**🔵🟡 Gatilhos Técnicos — próximos do Teto Barsi (±5%)**")
+		if tecnicos:
+			for ticker, preco, teto in sorted(tecnicos, key=lambda x: abs(x[1] / x[2] - 1)):
+				st.markdown(
+					f'<span style="display:inline-block;background:#1e3a8a;color:#fef3c7;'
+					f'padding:6px 9px;border-radius:7px;margin:3px;font-size:0.82rem">'
+					f'{html.escape(ticker)} · Atual {brl(preco)} · Teto {brl(teto)}</span>',
+					unsafe_allow_html=True,
+				)
+		else:
+			st.caption("Nenhuma ação está a até 5% do Teto Barsi calculado.")
+	st.caption("Radar automático e informativo: não representa recomendação de compra ou venda.")
+
+
+def inicializar_carteira():
+	if "minha_carteira" not in st.session_state:
+		st.session_state.minha_carteira = []
+
+
+def aba_minha_carteira(resultados):
+	inicializar_carteira()
+	st.subheader("Adicionar posição")
+	if not resultados:
+		st.info("Carregue as ações para habilitar a inclusão de posições.")
+		return
+	with st.form("form_adicionar_posicao", clear_on_submit=True):
+		c1, c2, c3 = st.columns([2, 1, 1])
+		ticker = c1.selectbox("Ticker", list(resultados), format_func=lambda t: t.replace(".SA", ""))
+		quantidade = c2.number_input("Quantidade", min_value=0.0001, value=1.0, step=1.0, format="%.4f")
+		preco_medio = c3.number_input("Preço Médio (R$)", min_value=0.01, value=float(resultados[ticker]["preco"]), step=0.01)
+		adicionar = st.form_submit_button("Adicionar posição")
+	if adicionar:
+		posicoes = st.session_state.minha_carteira
+		existente = next((p for p in posicoes if p["ticker"] == ticker), None)
+		if existente:
+			quantidade_anterior = existente["quantidade"]
+			quantidade_total = quantidade_anterior + float(quantidade)
+			existente["preco_medio"] = (
+				quantidade_anterior * existente["preco_medio"] + float(quantidade) * float(preco_medio)
+			) / quantidade_total
+			existente["quantidade"] = quantidade_total
+		else:
+			posicoes.append({"ticker": ticker, "quantidade": float(quantidade), "preco_medio": float(preco_medio)})
+		st.session_state.minha_carteira = posicoes
+		st.success("Posição adicionada à carteira.")
+
+	st.divider()
+	st.subheader("Importar ou exportar carteira")
+	c1, c2 = st.columns(2)
+	with c1:
+		arquivo = st.file_uploader("Carregar carteira em CSV", type=["csv"], key="upload_carteira_csv")
+		if st.button("Importar CSV", disabled=arquivo is None):
+			try:
+				importada = pd.read_csv(arquivo, sep=None, engine="python", decimal=",")
+				importada.columns = [str(c).strip().lower() for c in importada.columns]
+				requeridas = {"ticker", "quantidade", "preco_medio"}
+				if not requeridas.issubset(importada.columns):
+					st.error("CSV precisa conter as colunas ticker, quantidade e preco_medio.")
+				else:
+					posicoes = []
+					for _, linha in importada.iterrows():
+						t = normalizar(str(linha["ticker"]))
+						q = numero(linha["quantidade"])
+						pm = numero(linha["preco_medio"])
+						if t and q and q > 0 and pm and pm > 0:
+							posicoes.append({"ticker": t, "quantidade": q, "preco_medio": pm})
+					st.session_state.minha_carteira = posicoes
+					st.success(f"{len(posicoes)} posição(ões) importada(s).")
+			except Exception as erro:
+				st.error(f"Não foi possível importar o CSV: {erro}")
+	with c2:
+		csv_carteira = pd.DataFrame(st.session_state.minha_carteira, columns=["ticker", "quantidade", "preco_medio"])
+		st.download_button("Baixar minha carteira (CSV)", csv_carteira.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+			file_name="minha_carteira.csv", mime="text/csv", disabled=csv_carteira.empty)
+
+	if not st.session_state.minha_carteira:
+		st.info("Sua carteira ainda está vazia. Adicione uma posição ou importe um CSV.")
+		return
+	st.divider()
+	st.subheader("Minhas posições")
+	linhas, patrimonio, custo, dividendos_estimados = [], 0.0, 0.0, 0.0
+	for posicao in st.session_state.minha_carteira:
+		t = posicao["ticker"]
+		try:
+			r = resultados.get(t) or buscar_dados(t)
+			preco_atual = r["preco"]
+			valor_atual = preco_atual * posicao["quantidade"]
+			valor_custo = posicao["preco_medio"] * posicao["quantidade"]
+			lucro = valor_atual - valor_custo
+			dy = r.get("dividendYield") or 0.0
+			div_anual = valor_atual * max(0.0, dy)
+			patrimonio += valor_atual
+			custo += valor_custo
+			dividendos_estimados += div_anual
+			linhas.append({"Ticker": t.replace(".SA", ""), "Setor": r.get("setor", "Não informado"),
+				"Quantidade": posicao["quantidade"], "Preço Médio": posicao["preco_medio"],
+				"Preço Atual": preco_atual, "Valor Atual": valor_atual,
+				"Lucro/Prejuízo": lucro, "DY Atual (%)": dy * 100})
+		except Exception:
+			st.warning(f"Não foi possível atualizar {t}; posição mantida no CSV e na sessão.")
+	if not linhas:
+		return
+	lucro_total = patrimonio - custo
+	retorno = lucro_total / custo * 100 if custo else 0.0
+	m1, m2, m3, m4 = st.columns(4)
+	m1.metric("Patrimônio Total Atual", brl(patrimonio))
+	m2.metric("Lucro/Prejuízo", brl(lucro_total), f"{retorno:+.2f}%")
+	m3.metric("Dividendos Anuais Estimados", brl(dividendos_estimados))
+	m4.metric("Renda Mensal Estimada", brl(dividendos_estimados / 12))
+	tabela = pd.DataFrame(linhas)
+	st.dataframe(tabela, hide_index=True, width="stretch", column_config={
+		"Quantidade": st.column_config.NumberColumn(format="%.4f"),
+		**{c: st.column_config.NumberColumn(format="R$ %.2f") for c in ["Preço Médio", "Preço Atual", "Valor Atual", "Lucro/Prejuízo"]},
+		"DY Atual (%)": st.column_config.NumberColumn(format="%.2f%%"),
+	})
+	figura = go.Figure(go.Pie(labels=tabela["Setor"], values=tabela["Valor Atual"], hole=0.58,
+		textinfo="label+percent", hovertemplate="%{label}<br>R$ %{value:,.2f}<extra></extra>"))
+	figura.update_layout(title="Distribuição da carteira por setor", height=420)
+	st.plotly_chart(figura, width="stretch")
+	remover = st.multiselect("Selecionar posições para remover", [p["ticker"] for p in st.session_state.minha_carteira],
+		format_func=lambda t: t.replace(".SA", ""), key="remover_posicoes")
+	if st.button("Remover posições selecionadas") and remover:
+		st.session_state.minha_carteira = [p for p in st.session_state.minha_carteira if p["ticker"] not in remover]
+		st.rerun()
+	st.caption("Os dados ficam na sessão do Streamlit. Baixe o CSV para guardar uma cópia permanente.")
+
+
+def aba_simulador_renda_passiva():
+	st.subheader("Simulador de juros compostos")
+	c1, c2 = st.columns(2)
+	aporte_inicial = c1.number_input("Aporte Inicial (R$)", min_value=0.0, value=10000.0, step=1000.0)
+	aporte_mensal = c2.number_input("Aporte Mensal (R$)", min_value=0.0, value=500.0, step=100.0)
+	c3, c4 = st.columns(2)
+	taxa_anual = c3.number_input("Taxa / Dividend Yield Anual Esperado (%)", min_value=0.0, max_value=100.0, value=8.0, step=0.5)
+	anos = c4.number_input("Prazo (Anos)", min_value=1, max_value=60, value=20, step=1)
+	meses = int(anos) * 12
+	taxa_mensal = (1 + taxa_anual / 100) ** (1 / 12) - 1 if taxa_anual > 0 else 0.0
+	patrimonio = float(aporte_inicial)
+	historico = [{"Mês": 0, "Patrimônio": patrimonio, "Aportes acumulados": patrimonio}]
+	aportes_acumulados = patrimonio
+	for mes in range(1, meses + 1):
+		patrimonio = patrimonio * (1 + taxa_mensal) + float(aporte_mensal)
+		aportes_acumulados += float(aporte_mensal)
+		historico.append({"Mês": mes, "Patrimônio": patrimonio, "Aportes acumulados": aportes_acumulados})
+	projecao = pd.DataFrame(historico)
+	renda_mensal = patrimonio * (taxa_anual / 100) / 12
+	m1, m2, m3 = st.columns(3)
+	m1.metric("Patrimônio Projetado", brl(patrimonio))
+	m2.metric("Total Aportado", brl(aportes_acumulados))
+	m3.metric("Renda Passiva Mensal Estimada", brl(renda_mensal))
+	figura = go.Figure()
+	figura.add_trace(go.Scatter(x=projecao["Mês"], y=projecao["Patrimônio"], name="Patrimônio projetado", mode="lines"))
+	figura.add_trace(go.Scatter(x=projecao["Mês"], y=projecao["Aportes acumulados"], name="Aportes acumulados", mode="lines"))	
+	figura.update_layout(title="Evolução do patrimônio", xaxis_title="Meses", yaxis_title="Valor (R$)", hovermode="x unified", height=430)
+	st.plotly_chart(figura, width="stretch")
+	st.caption("Simulação matemática com taxa efetiva mensal equivalente à taxa anual informada; aportes no fim de cada mês. Não considera impostos, taxas, inflação ou oscilações dos ativos. A renda passiva é uma estimativa simples pelo DY anual informado.")
 
 
 def main():
 	barra_lateral()
 	cabecalho()
-	painel_resumo(st.session_state.tickers)
 	resultados = carregar_acoes(st.session_state.tickers)
+	variacoes = painel_resumo(st.session_state.tickers)
+	painel_radar(resultados, variacoes)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias"])
+		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva"])
 	with abas[0]:
 		aba_ranking(resultados)
 	with abas[1]:
@@ -860,6 +1073,10 @@ def main():
 		aba_fiis()
 	with abas[6]:
 		aba_noticias()
+	with abas[7]:
+		aba_minha_carteira(resultados)
+	with abas[8]:
+		aba_simulador_renda_passiva()
 
 
 main()
