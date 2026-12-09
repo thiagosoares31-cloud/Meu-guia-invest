@@ -270,13 +270,68 @@ def aba_ranking(resultados):
 		coluna = "Nota" if ordem == "Melhor Nota" else "Dividend Yield"
 		tabela = tabela.sort_values(coluna, ascending=False, na_position="last")
 
-	config = {
-		"Cotação": st.column_config.NumberColumn("Cotação (R$)", format="%.2f"),
-		"Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=10, format="%.1f"),
-	}
-	for nome, _, _, _, formato in INDICADORES.values():
-		config[nome] = st.column_config.NumberColumn(format="%.1f%%" if formato == "%" else "%.2f")
-	st.dataframe(tabela, column_config=config, hide_index=True, width="stretch")
+	# Tabela HTML personalizada, mantendo os indicadores e filtros existentes.
+	css_ranking = """
+	<style>
+	.ranking-wrap { width: 100%; overflow-x: auto; border: 1px solid #27272A;
+		border-radius: 10px; margin: 8px 0 14px; }
+	.ranking-table { width: 100%; border-collapse: collapse; min-width: 980px;
+		font-family: ui-sans-serif, system-ui, sans-serif; }
+	.ranking-table th { background: #052E1B; color: #00E676; padding: 12px 10px;
+		font-size: 11px; letter-spacing: .07em; text-transform: uppercase;
+		text-align: left; border-bottom: 1px solid #166534; white-space: nowrap; }
+	.ranking-table td { padding: 11px 10px; color: #E4E4E7; font-size: 13px;
+		border-bottom: 1px solid #27272A; white-space: nowrap; }
+	.ranking-table tr:last-child td { border-bottom: 0; }
+	.ranking-table tr:hover td { background: rgba(255,255,255,.035); }
+	.ranking-table .ticker { color: #FFFFFF; font-size: 16px; font-weight: 800; }
+	.ranking-table .setor { color: #D4D4D8; font-size: 13px; }
+	.nota-cell { min-width: 145px; }
+	.nota-linha { display: flex; align-items: center; gap: 9px; }
+	.nota-barra { width: 92px; height: 8px; border-radius: 99px;
+		background: #3F3F46; overflow: hidden; flex: 0 0 auto; }
+	.nota-preenchida { height: 100%; border-radius: 99px; }
+	.nota-numero { color: #FAFAFA; font-size: 13px; font-weight: 800;
+		font-variant-numeric: tabular-nums; }
+	</style>
+	"""
+	cabecalhos = ["TICKER", "SETOR", "COTAÇÃO", "NOTA", "COBERTURA"] + [
+		nome.upper() for nome, _, _, _, _ in INDICADORES.values()
+	]
+	partes = [css_ranking, '<div class="ranking-wrap"><table class="ranking-table"><thead><tr>']
+	partes.extend(f"<th>{html.escape(str(titulo))}</th>" for titulo in cabecalhos)
+	partes.append("</tr></thead><tbody>")
+	for _, linha in tabela.iterrows():
+		nota = numero(linha.get("Nota"))
+		if nota is None:
+			cor, largura, nota_txt = "#71717A", 0, "N/D"
+		elif nota >= 7:
+			cor, largura, nota_txt = "#00E676", max(0, min(100, nota * 10)), f"{nota:.1f}".replace(".", ",")
+		elif nota >= 5:
+			cor, largura, nota_txt = "#FACC15", max(0, min(100, nota * 10)), f"{nota:.1f}".replace(".", ",")
+		else:
+			cor, largura, nota_txt = "#EF4444", max(0, min(100, nota * 10)), f"{nota:.1f}".replace(".", ",")
+		valores = [
+			f'<td class="ticker">{html.escape(str(linha["Ticker"]))}</td>',
+			f'<td class="setor">{html.escape(str(linha["Setor"]))}</td>',
+			f'<td>{brl(numero(linha["Cotação"]))}</td>',
+			'<td class="nota-cell"><div class="nota-linha">'
+			f'<div class="nota-barra"><div class="nota-preenchida" style="width:{largura:.1f}%;background:{cor};"></div></div>'
+			f'<span class="nota-numero">{nota_txt}</span></div></td>',
+			f'<td>{html.escape(str(linha["Cobertura"]))}</td>',
+		]
+		for nome, _, _, _, formato in INDICADORES.values():
+			valor = numero(linha[nome])
+			if valor is None:
+				texto = "N/D"
+			elif formato == "%":
+				texto = f"{valor:.1f}%".replace(".", ",")
+			else:
+				texto = f"{valor:.2f}".replace(".", ",") + "x"
+			valores.append(f"<td>{html.escape(texto)}</td>")
+		partes.append("<tr>" + "".join(valores) + "</tr>")
+	partes.append("</tbody></table></div>")
+	st.markdown("".join(partes), unsafe_allow_html=True)
 	st.download_button(
 		"Baixar CSV", tabela.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
 		"ranking_b3.csv", "text/csv",
@@ -668,7 +723,6 @@ CSS_RESUMO = """
 INDICES_RESUMO = [
 	("Ibovespa", "^BVSP", 0, ""),
 	("Dólar", "USDBRL=X", 4, "R$ "),
-	("S&P 500", "^GSPC", 2, ""),
 ]
 
 
