@@ -10,12 +10,20 @@ import yfinance as yf
 
 st.set_page_config(page_title="Análise Fundamentalista B3", page_icon="📈", layout="wide")
 
-TICKERS_PADRAO = [
-    "PETR4.SA", "VALE3.SA", "ITUB4.SA", "BBAS3.SA", "BBDC4.SA",
-    "WEGE3.SA", "TAEE11.SA", "AXIA3.SA", "PRIO3.SA", "RENT3.SA",
-    "B3SA3.SA", "SUZB3.SA", "GGBR4.SA", "ABEV3.SA", "EQTL3.SA",
-    "SBSP3.SA", "RADL3.SA", "VIVT3.SA", "CMIG4.SA", "SANB11.SA",
+TICKERS_PADRAO = 
+     [
+    "PETR4.SA", "PETR3.SA", "VALE3.SA", "ITUB4.SA", "BBAS3.SA",
+    "BBDC4.SA", "SANB11.SA", "BPAC11.SA", "ITSA4.SA", "WEGE3.SA",
+    "TAEE11.SA", "TRPL4.SA", "ELET3.SA", "ENGI11.SA", "EQTL3.SA",
+    "CMIG4.SA", "CPFE3.SA", "CPLE6.SA", "AURE3.SA", "SBSP3.SA",
+    "SAPR11.SA", "CSMG3.SA", "PRIO3.SA", "RECV3.SA", "VBBR3.SA",
+    "UGPA3.SA", "CSAN3.SA", "GGBR4.SA", "GOAU4.SA", "CSNA3.SA",
+    "SUZB3.SA", "KLBN11.SA", "RENT3.SA", "B3SA3.SA", "BBSE3.SA",
+    "CXSE3.SA", "PSSA3.SA", "ABEV3.SA", "RADL3.SA", "FLRY3.SA",
+    "RDOR3.SA", "VIVT3.SA", "TIMS3.SA", "TOTS3.SA", "EMBR3.SA",
+    "POMO4.SA", "SLCE3.SA", "AGRO3.SA", "JBSS3.SA", "LREN3.SA"
 ]
+
 FIIS_PADRAO = [
     "MXRF11.SA", "HGLG11.SA", "XPML11.SA", "KNCR11.SA", "BTLG11.SA", "VISC11.SA",
     "XPLG11.SA", "IRIM11.SA", "CPTS11.SA", "KNRI11.SA", "BTHF11.SA", "RZTR11.SA",
