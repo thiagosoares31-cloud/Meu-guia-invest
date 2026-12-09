@@ -1345,10 +1345,14 @@ def adicionar_eventos_brl():
             enviado = st.form_submit_button("Adicionar evento BRL")
             if enviado:
                 if nome_evento.strip():
+                    # Separa "atual / projeção / anterior" para permitir a comparação automática.
+                    partes = [p.strip() for p in valor_evento.split("/")] if valor_evento.strip() else []
+                    partes = (partes + ["", "", ""])[:3]
                     st.session_state.setdefault("cal_eventos_brl", []).append({
                         "data": data_evento, "horario": hora_evento.strftime("%H:%M"), "moeda": "BRL",
                         "pais": "BRASIL", "nome": traduzir_evento(nome_evento.strip()), "impacto": impacto_evento,
-                        "atual": valor_evento.strip() or "—", "projecao": "—", "anterior": "—", "origem": "Adicionado por você",
+                        "atual": partes[0] or "—", "projecao": partes[1] or "—", "anterior": partes[2] or "—",
+                        "origem": "Adicionado por você",
                     })
                     st.success("Evento BRL adicionado.")
                 else:
@@ -1364,42 +1368,343 @@ def adicionar_eventos_brl():
                     st.rerun()
 
 
-def renderizar_cartao_evento(evento):
-    impacto = evento.get("impacto", "Baixo")
-    nivel = {"Alto": 3, "Médio": 2, "Baixo": 1}.get(impacto, 1)
-    touros = "".join('<span class="touro ativo">🐂</span>' if i < nivel else '<span class="touro inativo">🐂</span>' for i in range(3))
-    atual = html.escape(str(evento.get("atual", "—")))
-    projecao = html.escape(str(evento.get("projecao", "—")))
-    anterior = html.escape(str(evento.get("anterior", "—")))
-    cor_atual = "#E5E7EB"
+# ---------- Calendário interativo: explicações, comparação e notícias ----------
+import unicodedata
+from urllib.parse import quote
+from concurrent.futures import ThreadPoolExecutor
+
+URL_GOOGLE_NEWS = "https://news.google.com/rss/search?q={consulta}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+NIVEL_IMPACTO = {"Alto": 3, "Médio": 2, "Baixo": 1}
+LIMITE_NOTICIAS_AUTOMATICAS = 20   # acima disso, as notícias carregam por botão para não sobrecarregar o Google News
+VALIDADE_NOTICIAS = 1800           # 30 minutos
+VALIDADE_FALHA_NOTICIAS = 120      # tenta de novo em 2 minutos se a busca falhar
+
+PAISES_NOTICIAS = {
+    "USD": "EUA", "BRL": "Brasil", "EUR": "zona do euro", "GBP": "Reino Unido", "JPY": "Japão",
+    "CNY": "China", "CAD": "Canadá", "AUD": "Austrália", "CHF": "Suíça", "NZD": "Nova Zelândia",
+}
+
+# A ordem importa: a primeira entrada cujas chaves aparecem no nome do evento é usada.
+# "invertido": True quando um número acima do esperado é negativo para a economia/moeda (ex.: desemprego).
+EXPLICACOES_INDICADORES = [
+    {
+        "chaves": ["seguro-desemprego", "jobless claims", "claimant", "taxa de desemprego", "unemployment", "desemprego"],
+        "titulo": "Desemprego / Pedidos de Seguro-Desemprego",
+        "invertido": True,
+        "mede": "A parcela da força de trabalho sem emprego (taxa de desemprego) ou os novos pedidos semanais de seguro-desemprego, um termômetro rápido do mercado de trabalho. Aqui, número maior significa economia mais fraca.",
+        "acima": "Desemprego ou pedidos acima do esperado indicam economia esfriando. O mercado passa a esperar juros menores, o que pode ajudar a Bolsa no curto prazo, mas uma piora forte gera medo de recessão. Se o dado for dos EUA, o dólar tende a perder força frente ao real.",
+        "abaixo": "Desemprego abaixo do esperado mostra mercado de trabalho aquecido, o que pressiona salários e inflação. Os juros tendem a ficar altos por mais tempo: pressão sobre a Bolsa e dólar mais forte se o dado for americano.",
+    },
+    {
+        "chaves": ["payroll", "folha de pagamento", "variacao do emprego", "employment", "emprego", "adp", "caged", "jolts"],
+        "titulo": "Payroll / Criação de Empregos",
+        "invertido": False,
+        "mede": "Quantas vagas de trabalho foram criadas no período (Payroll nos EUA, fora do setor agrícola; Caged no Brasil). É um dos dados que mais mexem com os mercados no mundo.",
+        "acima": "Mais vagas que o esperado indicam economia forte, mas também risco de inflação e juros altos por mais tempo. Com dado americano forte, o dólar costuma subir e a Bolsa brasileira pode cair com a saída de capital de emergentes.",
+        "abaixo": "Menos vagas que o esperado sinalizam desaceleração e aumentam as apostas em corte de juros. Com dado americano fraco, o dólar tende a cair e emergentes como o Brasil costumam se beneficiar, desde que o número não indique recessão.",
+    },
+    {
+        "chaves": ["taxa de juros", "juros", "selic", "copom", "fomc", "fed", "interest rate", "cash rate",
+                   "banco central", "banco da inglaterra", "banco do japao"],
+        "titulo": "Taxa de Juros (Selic / Fed / Bancos Centrais)",
+        "invertido": False,
+        "mede": "A taxa básica definida pelo banco central (Selic pelo Copom no Brasil, Fed Funds pelo FOMC nos EUA). É o \"preço do dinheiro\": guia o custo do crédito, dos financiamentos e o rendimento da renda fixa. Discursos de dirigentes do banco central dão pistas sobre os próximos passos.",
+        "acima": "Juros acima do esperado deixam o crédito mais caro e a renda fixa mais atraente, o que costuma pesar sobre a Bolsa (varejo, construção e empresas endividadas sofrem mais; bancos resistem melhor). A moeda de quem subiu os juros se fortalece: Fed mais duro → dólar mais forte e alta do USD/BRL; Selic mais alta → real tende a se valorizar.",
+        "abaixo": "Juros abaixo do esperado barateiam o crédito e reduzem o atrativo da renda fixa, o que costuma animar a Bolsa, principalmente empresas de crescimento, varejo e construção. A moeda de quem cortou mais tende a perder força: Fed mais brando → dólar mais fraco e alívio para o Brasil; Selic mais baixa → real pode se desvalorizar.",
+    },
+    {
+        "chaves": ["inflacao", "cpi", "ipca", "ppi", "pce", "igp", "precos ao consumidor", "precos ao produtor"],
+        "titulo": "Inflação (CPI / IPCA / PPI)",
+        "invertido": False,
+        "mede": "A variação dos preços ao consumidor (CPI nos EUA, IPCA no Brasil) ou ao produtor (PPI), que costuma antecipar a inflação ao consumidor. É o principal dado que os bancos centrais acompanham para decidir os juros.",
+        "acima": "Inflação acima da projeção aumenta a chance de juros mais altos por mais tempo: a Bolsa costuma cair e os juros futuros sobem. Se for nos EUA, o dólar tende a se fortalecer frente ao real; se for o IPCA, o mercado aposta em Selic mais alta, o que pode sustentar o real, mas pesa sobre ações domésticas.",
+        "abaixo": "Inflação abaixo da projeção abre espaço para cortes de juros. A Bolsa tende a subir, especialmente setores sensíveis a juros (varejo, construção, imobiliário). Nos EUA, isso costuma enfraquecer o dólar e favorecer emergentes; no Brasil, reforça apostas de queda da Selic.",
+    },
+    {
+        "chaves": ["pib", "gdp", "ibc-br", "produto interno"],
+        "titulo": "PIB / GDP",
+        "invertido": False,
+        "mede": "A soma de tudo o que a economia produziu no período (o IBC-Br é a prévia mensal calculada pelo Banco Central). Mostra se o país está crescendo ou encolhendo.",
+        "acima": "Crescimento acima do esperado melhora a projeção de lucro das empresas e tende a favorecer a Bolsa e a moeda local. Mas, se a economia já está aquecida, pode reforçar a expectativa de juros mais altos.",
+        "abaixo": "Crescimento abaixo do esperado reduz as perspectivas de lucro e pesa sobre a Bolsa e a moeda local. Em compensação, aumenta as chances de cortes de juros mais à frente.",
+    },
+    {
+        "chaves": ["pmi", "gerentes de compras", "ism manufacturing", "ism services", "ism non"],
+        "titulo": "PMI (Índice de Gerentes de Compras)",
+        "invertido": False,
+        "mede": "Pesquisa com gerentes de compras da indústria ou de serviços. Acima de 50 indica expansão; abaixo de 50, contração. É um dos primeiros sinais do rumo da economia no mês.",
+        "acima": "PMI acima do esperado mostra atividade mais forte: favorece ações cíclicas (indústria, commodities) e a moeda do país. No caso da China, ajuda mineradoras e siderúrgicas da B3, como Vale.",
+        "abaixo": "PMI abaixo do esperado, sobretudo abaixo de 50, sugere desaceleração: pesa sobre ações cíclicas e commodities e reforça apostas de juros menores.",
+    },
+    {
+        "chaves": ["varejo", "retail"],
+        "titulo": "Vendas no Varejo",
+        "invertido": False,
+        "mede": "A variação das vendas do comércio, ligada ao consumo das famílias, que é o maior componente do PIB.",
+        "acima": "Vendas acima do esperado mostram consumo forte: bom para ações de varejo, mas pode adiar cortes de juros. Dado americano forte costuma fortalecer o dólar.",
+        "abaixo": "Vendas abaixo do esperado indicam consumo fraco: pesa sobre varejistas, mas aumenta as chances de juros menores. Dado americano fraco tende a enfraquecer o dólar.",
+    },
+    {
+        "chaves": ["balanca comercial", "trade balance"],
+        "titulo": "Balança Comercial",
+        "invertido": False,
+        "mede": "A diferença entre exportações e importações. Superávit (saldo positivo) significa mais moeda estrangeira entrando no país do que saindo.",
+        "acima": "Saldo acima do esperado indica mais entrada de moeda estrangeira: no Brasil, tende a valorizar o real (dólar mais barato) e favorecer exportadoras de commodities. Nos EUA, um déficit menor tende a apoiar o dólar.",
+        "abaixo": "Saldo abaixo do esperado indica menos entrada de moeda estrangeira, o que pode pressionar a moeda local (dólar mais caro no Brasil).",
+    },
+    {
+        "chaves": ["estoques de petroleo", "petroleo", "crude", "oil inventor", "eia", "api weekly"],
+        "titulo": "Estoques de Petróleo",
+        "invertido": True,
+        "mede": "A variação semanal dos estoques de petróleo bruto nos EUA (relatórios da EIA e do API). Estoques subindo indicam oferta sobrando ou demanda fraca.",
+        "acima": "Estoques acima do esperado (aumento maior ou queda menor) tendem a derrubar o preço do petróleo, pesando sobre Petrobras (PETR3/PETR4), PRIO e outras petroleiras da B3.",
+        "abaixo": "Estoques abaixo do esperado tendem a fazer o petróleo subir, favorecendo as petroleiras da B3. Petróleo mais caro também pode pressionar a inflação e ajudar moedas de países exportadores.",
+    },
+    {
+        "chaves": ["confianca", "consumer confidence", "sentimento do consumidor", "consumer sentiment", "michigan"],
+        "titulo": "Confiança do Consumidor",
+        "invertido": False,
+        "mede": "Pesquisa sobre como os consumidores avaliam a economia e as próprias finanças (Conference Board e Universidade de Michigan nos EUA, FGV no Brasil). Antecipa o comportamento do consumo.",
+        "acima": "Confiança acima do esperado sugere consumo firme nos próximos meses: positivo para o varejo e para a Bolsa, com leve suporte à moeda local.",
+        "abaixo": "Confiança abaixo do esperado sinaliza consumidores retraídos: negativo para o varejo e para a Bolsa, e pode reforçar apostas de juros menores.",
+    },
+]
+
+EXPLICACAO_GENERICA = {
+    "titulo": "Indicador econômico",
+    "invertido": False,
+    "mede": "Indicador do calendário econômico que ainda não tem explicação detalhada aqui. Compare o resultado com a projeção: a surpresa em relação ao esperado é o que mais move os preços.",
+    "acima": "Em indicadores de atividade (produção, vendas, crescimento), um número acima do esperado indica economia mais forte: tende a favorecer a moeda do país e pode elevar a expectativa de juros.",
+    "abaixo": "Em indicadores de atividade, um número abaixo do esperado indica economia mais fraca: tende a enfraquecer a moeda do país e aumentar as apostas em juros menores.",
+}
+
+
+def sem_acento(texto):
+    texto = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in texto if not unicodedata.combining(c)).lower()
+
+
+def explicacao_do_evento(nome):
+    alvo = sem_acento(nome)
+    for item in EXPLICACOES_INDICADORES:
+        if any(chave in alvo for chave in item["chaves"]):
+            return item
+    return EXPLICACAO_GENERICA
+
+
+def valor_numerico(texto):
+    """Converte '0.3%', '215K', '-1,2M' ou '10,50%' em número para comparação."""
+    t = str(texto or "").strip()
+    if not t or t in ("—", "-"):
+        return None
+    sufixo = re.search(r"([KMBT])\s*%?\s*$", t, re.IGNORECASE)
+    fator = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}[sufixo.group(1).upper()] if sufixo else 1
+    num = re.sub(r"[^0-9,.\-]", "", t)
+    if not re.search(r"\d", num):
+        return None
+    if "," in num and "." in num:
+        num = num.replace(".", "").replace(",", ".")
+    elif "," in num:
+        num = num.replace(",", ".")
     try:
-        a = float(re.sub(r"[^0-9,.-]", "", atual).replace(".", "").replace(",", "."))
-        ptxt = re.sub(r"[^0-9,.-]", "", projecao).replace(".", "").replace(",", ".")
-        p = float(ptxt) if ptxt else None
-        if p is not None and a != p:
-            cor_atual = "#00E676" if a > p else "#FF5252"
-    except (ValueError, TypeError):
-        pass
-    nome = html.escape(str(evento.get("nome", "Evento econômico")))
-    moeda = html.escape(str(evento.get("moeda", "—")))
-    horario = html.escape(str(evento.get("horario", "—")))
+        return float(num) * fator
+    except ValueError:
+        return None
+
+
+def comparar_resultado(evento):
+    atual = valor_numerico(evento.get("atual"))
+    projecao = valor_numerico(evento.get("projecao"))
+    if atual is None:
+        return "aguardando"
+    if projecao is None:
+        return "sem_projecao"
+    if abs(atual - projecao) < 1e-9:
+        return "em_linha"
+    return "acima" if atual > projecao else "abaixo"
+
+
+def resultado_favoravel(status, invertido):
+    """True = favorável à moeda do país (padrão Investing.com), False = desfavorável, None = neutro."""
+    if status not in ("acima", "abaixo"):
+        return None
+    favoravel = status == "acima"
+    return (not favoravel) if invertido else favoravel
+
+
+def titulo_expander(evento, status, favoravel):
+    nivel = NIVEL_IMPACTO.get(evento.get("impacto", "Baixo"), 1)
+    if status == "aguardando":
+        icone = "⏳"
+    elif favoravel is True:
+        icone = "🟢"
+    elif favoravel is False:
+        icone = "🔴"
+    else:
+        icone = "⚪"
+    atual = evento.get("atual", "—")
+    projecao = evento.get("projecao", "—")
+    return f"{icone} {evento.get('horario', '—')} | {evento.get('moeda', '—')} | {'🐂' * nivel} | {evento.get('nome', 'Evento')} ({atual} vs Proj. {projecao})"
+
+
+def html_resumo_numeros(evento, status, favoravel):
+    cor_atual = "#F9FAFB"
+    if favoravel is True:
+        cor_atual = "#00E676"
+    elif favoravel is False:
+        cor_atual = "#FF5252"
+    etiquetas = {
+        "acima": ("▲ Acima da Projeção", "tag-acima"),
+        "abaixo": ("▼ Abaixo da Projeção", "tag-abaixo"),
+        "em_linha": ("● Em linha com a Projeção", "tag-neutra"),
+        "aguardando": ("⏳ Aguardando Divulgação", "tag-aguardando"),
+        "sem_projecao": ("Divulgado · sem projeção para comparar", "tag-neutra"),
+    }
+    texto_tag, classe_tag = etiquetas[status]
+    if status in ("acima", "abaixo") and favoravel is not None:
+        classe_tag = "tag-acima" if favoravel else "tag-abaixo"
+    cartoes = ""
+    for rotulo, chave, cor in (("Atual", "atual", cor_atual), ("Projeção", "projecao", "#E5E7EB"), ("Anterior", "anterior", "#9CA3AF")):
+        valor = html.escape(str(evento.get(chave) or "—"))
+        cartoes += f'<div class="cal-num"><div class="cal-num-rotulo">{rotulo}</div><div class="cal-num-valor" style="color:{cor}">{valor}</div></div>'
     origem = html.escape(str(evento.get("origem", "Forex Factory")))
-    return f"""<div class="cal-evento"><div class="cal-lateral"><div class="cal-hora">{horario}</div><div class="cal-moeda">{moeda}</div><div class="cal-touros">{touros}</div></div><div class="cal-conteudo"><div class="cal-nome">{nome}</div><div class="cal-valores"><span>Atual: <b style="color:{cor_atual}">{atual}</b></span><span>Proj.: <b>{projecao}</b></span><span>Anterior: <b>{anterior}</b></span></div><div class="cal-origem">{origem}</div></div></div>"""
+    return f'<div class="cal-nums">{cartoes}</div><div class="cal-tags"><span class="cal-tag {classe_tag}">{texto_tag}</span><span class="cal-fonte">Fonte: {origem}</span></div>'
+
+
+def html_explicacao(explic, status):
+    def cenario(rotulo, texto, ativo):
+        classe = "cal-cenario ativo" if ativo else "cal-cenario"
+        marca = '<span class="cal-hoje">resultado atual</span>' if ativo else ""
+        return f'<div class="{classe}"><div class="cal-cenario-rotulo">{rotulo}{marca}</div><div>{html.escape(texto)}</div></div>'
+    return (
+        f'<div class="cal-bloco"><div class="cal-bloco-titulo">O que significa · {html.escape(explic["titulo"])}</div>'
+        f'<div class="cal-bloco-texto">{html.escape(explic["mede"])}</div>'
+        f'<div class="cal-bloco-titulo" style="margin-top:12px">Como impacta a Bolsa e o Dólar</div>'
+        + cenario("▲ Se vier acima do esperado", explic["acima"], status == "acima")
+        + cenario("▼ Se vier abaixo do esperado", explic["abaixo"], status == "abaixo")
+        + "</div>"
+    )
+
+
+def consulta_noticias(evento):
+    nome = str(evento.get("nome", ""))
+    nome = re.sub(r"\b[mqy]/[mqy]\b", " ", nome, flags=re.IGNORECASE)
+    nome = re.sub(r"[()\[\]]", " ", nome)
+    nome = re.sub(r"\s+", " ", nome).strip()
+    pais = PAISES_NOTICIAS.get(evento.get("moeda", ""), "")
+    if pais and sem_acento(pais) not in sem_acento(nome):
+        nome = f"{nome} {pais}"
+    return f"{nome} mercado"
+
+
+def baixar_noticias(consulta):
+    """Busca as 3 notícias mais recentes no RSS do Google News Brasil. Retorna None se falhar."""
+    url = URL_GOOGLE_NEWS.format(consulta=quote(consulta))
+    try:
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; CalendarioEconomico/1.0)"})
+        with urlopen(req, timeout=8) as resposta:
+            conteudo = resposta.read()
+    except Exception:
+        return None
+    feed = feedparser.parse(conteudo)
+    itens = []
+    for entrada in feed.entries:
+        publicado = entrada.get("published_parsed")
+        dt = datetime(*publicado[:6], tzinfo=timezone.utc).astimezone(FUSO_BRASILIA) if publicado else None
+        fonte = ""
+        if isinstance(entrada.get("source"), dict):
+            fonte = entrada["source"].get("title", "")
+        titulo = entrada.get("title", "Sem título")
+        if fonte and titulo.endswith(f" - {fonte}"):
+            titulo = titulo[: -len(f" - {fonte}")]
+        itens.append({"titulo": titulo, "link": entrada.get("link", ""), "fonte": fonte, "data": dt})
+    itens.sort(key=lambda x: x["data"] or datetime(1970, 1, 1, tzinfo=timezone.utc), reverse=True)
+    return itens[:3]
+
+
+def noticias_para(consultas):
+    """Cache por sessão: busca em paralelo só o que falta ou expirou."""
+    cache = st.session_state.setdefault("cal_noticias_cache", {})
+    agora = time.time()
+
+    def expirado(c):
+        if c not in cache:
+            return True
+        quando, itens = cache[c]
+        return agora - quando > (VALIDADE_FALHA_NOTICIAS if itens is None else VALIDADE_NOTICIAS)
+
+    faltando = [c for c in dict.fromkeys(consultas) if expirado(c)]
+    if faltando:
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            for consulta, itens in zip(faltando, executor.map(baixar_noticias, faltando)):
+                cache[consulta] = (agora, itens)
+    return {c: cache[c][1] for c in consultas if c in cache}
+
+
+def renderizar_noticias(itens):
+    if itens is None:
+        st.caption("Não foi possível buscar notícias agora. Tente novamente em alguns minutos.")
+        return
+    if not itens:
+        st.caption("Nenhuma notícia recente encontrada para este evento.")
+        return
+    linhas = ""
+    for item in itens:
+        titulo = html.escape(item["titulo"])
+        link = html.escape(item["link"], quote=True)
+        meta = " · ".join(x for x in (item["fonte"], item["data"].strftime("%d/%m %H:%M") if item["data"] else "") if x)
+        linhas += f'<a class="cal-noticia" href="{link}" target="_blank" rel="noopener noreferrer"><div class="cal-noticia-titulo">{titulo}</div><div class="cal-noticia-meta">{html.escape(meta)}</div></a>'
+    st.markdown(f'<div class="cal-noticias">{linhas}</div>', unsafe_allow_html=True)
+
+
+def renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto):
+    explic = explicacao_do_evento(evento.get("nome", ""))
+    status = comparar_resultado(evento)
+    favoravel = resultado_favoravel(status, explic["invertido"])
+    with st.expander(titulo_expander(evento, status, favoravel), expanded=False):
+        st.markdown(html_resumo_numeros(evento, status, favoravel), unsafe_allow_html=True)
+        st.markdown(html_explicacao(explic, status), unsafe_allow_html=True)
+        st.markdown('<div class="cal-bloco-titulo" style="margin:14px 0 6px">📰 Notícias relacionadas</div>', unsafe_allow_html=True)
+        consulta = consulta_noticias(evento)
+        if consulta in noticias_prontas:
+            renderizar_noticias(noticias_prontas[consulta])
+        elif carregar_auto:
+            renderizar_noticias(None)
+        elif st.button("Carregar notícias deste evento", key=f"cal_noticias_btn_{indice}"):
+            with st.spinner("Buscando notícias..."):
+                renderizar_noticias(noticias_para([consulta]).get(consulta))
+        else:
+            st.caption("Muitos eventos na lista: toque no botão para buscar as notícias deste evento.")
 
 
 def aba_calendario():
     st.subheader("Calendário Econômico")
-    st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Atualização automática a cada 30 minutos.")
+    st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Toque em um evento para ver detalhes, impacto e notícias.")
     css = """<style>
-.cal-evento{display:flex;gap:18px;align-items:center;background:#111827;border:1px solid #263244;border-radius:10px;padding:14px 16px;margin:8px 0;color:#E5E7EB}
-.cal-lateral{width:104px;min-width:104px;border-right:1px solid #334155;padding-right:12px;text-align:center}
-.cal-hora{font-size:20px;font-weight:800;color:#F9FAFB;font-variant-numeric:tabular-nums}
-.cal-moeda{font-size:12px;font-weight:800;color:#93C5FD;margin-top:3px;letter-spacing:.08em}
-.cal-touros{white-space:nowrap;margin-top:5px;font-size:13px}.touro.ativo{filter:none;opacity:1}.touro.inativo{filter:grayscale(1);opacity:.22}
-.cal-conteudo{min-width:0;flex:1}.cal-nome{font-size:15px;font-weight:750;color:#F9FAFB;line-height:1.35}
-.cal-valores{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px;color:#9CA3AF}.cal-valores b{color:#D1D5DB;font-weight:700}
-.cal-origem{font-size:10px;color:#64748B;margin-top:6px}
-@media(max-width:520px){.cal-evento{gap:10px;padding:12px 10px}.cal-lateral{width:78px;min-width:78px;padding-right:8px}.cal-hora{font-size:17px}.cal-nome{font-size:14px}.cal-valores{gap:7px;font-size:11px}}
+.cal-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:4px 0 10px}
+.cal-num{background:#111827;border:1px solid #263244;border-radius:10px;padding:12px 10px;text-align:center}
+.cal-num-rotulo{font-size:11px;color:#9CA3AF;letter-spacing:.04em}
+.cal-num-valor{font-size:22px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums;word-break:break-word}
+.cal-tags{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+.cal-tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid}
+.tag-acima{color:#00E676;background:rgba(0,230,118,.10);border-color:rgba(0,230,118,.35)}
+.tag-abaixo{color:#FF5252;background:rgba(255,82,82,.10);border-color:rgba(255,82,82,.35)}
+.tag-aguardando{color:#FACC15;background:rgba(250,204,21,.10);border-color:rgba(250,204,21,.35)}
+.tag-neutra{color:#CBD5E1;background:rgba(148,163,184,.10);border-color:rgba(148,163,184,.30)}
+.cal-fonte{font-size:11px;color:#64748B}
+.cal-bloco{background:#0F172A;border:1px solid #1E293B;border-radius:10px;padding:14px 16px;color:#D1D5DB;font-size:14px;line-height:1.55}
+.cal-bloco-titulo{font-size:13px;font-weight:800;color:#93C5FD}
+.cal-bloco-texto{margin-top:6px}
+.cal-cenario{margin-top:8px;padding:10px 12px;border-left:3px solid #334155;border-radius:6px;background:rgba(148,163,184,.05)}
+.cal-cenario.ativo{border-left-color:#FACC15;background:rgba(250,204,21,.07)}
+.cal-cenario-rotulo{font-weight:700;color:#F9FAFB;margin-bottom:3px}
+.cal-hoje{margin-left:8px;font-size:10px;font-weight:800;color:#09090B;background:#FACC15;padding:1px 6px;border-radius:4px;vertical-align:middle}
+.cal-noticias{display:flex;flex-direction:column;gap:8px}
+.cal-noticia{display:block;text-decoration:none!important;background:#111827;border:1px solid #263244;border-radius:8px;padding:10px 12px}
+.cal-noticia:hover{border-color:#93C5FD}
+.cal-noticia-titulo{color:#F9FAFB;font-size:14px;font-weight:600;line-height:1.4}
+.cal-noticia-meta{color:#64748B;font-size:11px;margin-top:4px}
+@media(max-width:520px){.cal-nums{gap:6px}.cal-num{padding:10px 6px}.cal-num-valor{font-size:17px}.cal-bloco{padding:12px;font-size:13px}}
 </style>"""
     st.markdown(css, unsafe_allow_html=True)
     c1, c2, c3 = st.columns(3)
@@ -1409,11 +1714,11 @@ def aba_calendario():
     adicionar_eventos_brl()
     try:
         eventos = buscar_eventos_economicos_semana()
-        st.caption("Fonte de eventos internacionais: feed público do Forex Factory.")
+        st.caption("Fonte de eventos internacionais: feed público do Forex Factory · Notícias: Google News.")
     except Exception as erro:
         eventos = []
         st.warning(f"Não foi possível atualizar o feed Forex Factory agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
-    eventos += st.session_state.get("cal_eventos_brl", [])
+    eventos = list(eventos) + st.session_state.get("cal_eventos_brl", [])
     hoje = datetime.now(FUSO_BRASILIA).date()
     if periodo == "Hoje":
         eventos = [e for e in eventos if e["data"] == hoje]
@@ -1432,18 +1737,28 @@ def aba_calendario():
     if not eventos:
         st.info("Nenhum evento encontrado para os filtros selecionados. Você pode cadastrar divulgações brasileiras na seção acima.")
         return
+
+    consultas = list(dict.fromkeys(consulta_noticias(e) for e in eventos))
+    carregar_auto = len(consultas) <= LIMITE_NOTICIAS_AUTOMATICAS
+    if carregar_auto:
+        with st.spinner("Buscando notícias dos eventos..."):
+            noticias_prontas = noticias_para(consultas)
+    else:
+        cache = st.session_state.get("cal_noticias_cache", {})
+        noticias_prontas = {c: cache[c][1] for c in consultas if c in cache and cache[c][1] is not None}
+
+    dias_pt = {"Monday": "Segunda-feira", "Tuesday": "Terça-feira", "Wednesday": "Quarta-feira", "Thursday": "Quinta-feira", "Friday": "Sexta-feira", "Saturday": "Sábado", "Sunday": "Domingo"}
     dia_atual = None
-    for evento in eventos:
+    for indice, evento in enumerate(eventos):
         if evento["data"] != dia_atual:
             dia_atual = evento["data"]
             rotulo = "Hoje" if dia_atual == hoje else ("Amanhã" if dia_atual == hoje + timedelta(days=1) else dia_atual.strftime("%A, %d/%m/%Y"))
-            dias_pt = {"Monday": "Segunda-feira", "Tuesday": "Terça-feira", "Wednesday": "Quarta-feira", "Thursday": "Quinta-feira", "Friday": "Sexta-feira", "Saturday": "Sábado", "Sunday": "Domingo"}
             if "," in rotulo:
                 nome_dia, data_txt = rotulo.split(",", 1)
                 rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
             st.markdown(f"#### {rotulo}")
-        st.markdown(renderizar_cartao_evento(evento), unsafe_allow_html=True)
-    st.caption(f"{len(eventos)} evento(s) exibido(s). Valores de Atual/Projeção/Anterior dependem da disponibilidade no feed.")
+        renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto)
+    st.caption(f"{len(eventos)} evento(s) exibido(s). 🟢 resultado favorável à moeda do país · 🔴 desfavorável · ⚪ em linha · ⏳ aguardando. Valores dependem da disponibilidade no feed.")
 
 
 def main():
