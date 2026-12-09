@@ -1061,6 +1061,190 @@ def aba_simulador_renda_passiva():
 	st.caption("Simulação matemática com taxa efetiva mensal equivalente à taxa anual informada; aportes no fim de cada mês. Não considera impostos, taxas, inflação ou oscilações dos ativos. A renda passiva é uma estimativa simples pelo DY anual informado.")
 
 
+
+# ---------------------- Renda Fixa ----------------------
+from urllib.request import Request, urlopen
+import json
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def buscar_taxas_bcb():
+    """Busca Selic meta (SGS 432) e IPCA acumulado em 12 meses (SGS 13522).
+    Retorna valores e avisos individualmente; a simulação continua com fallback
+    se a API estiver indisponível.
+    """
+    padroes = {"selic": 15.0, "ipca": 4.5}
+    saida = {"selic": padroes["selic"], "ipca": padroes["ipca"],
+             "selic_ok": False, "ipca_ok": False, "avisos": []}
+    series = {"selic": "432", "ipca": "13522"}
+    for chave, codigo in series.items():
+        url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/1?formato=json"
+        try:
+            req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; SimuladorRendaFixa/1.0)"})
+            with urlopen(req, timeout=8) as resposta:
+                dados = json.loads(resposta.read().decode("utf-8"))
+            valor = float(str(dados[-1]["valor"]).replace(",", "."))
+            if not (0 < valor < 100):
+                raise ValueError("valor fora do intervalo esperado")
+            saida[chave] = valor
+            saida[chave + "_ok"] = True
+        except Exception as erro:
+            saida["avisos"].append(f"{chave.upper()}: API indisponível ({type(erro).__name__}); usando valor de referência de {padroes[chave]:.2f}% a.a.")
+    return saida
+
+
+def aliquota_ir(dias):
+    if dias <= 180:
+        return 0.225
+    if dias <= 360:
+        return 0.20
+    if dias <= 720:
+        return 0.175
+    return 0.15
+
+
+def simular_renda_fixa(valor_inicial, aporte_mensal, meses, selic, ipca,
+                       cdb_pct, lci_pct, ipca_real):
+    """Capitalização mensal por lotes, com IR regressivo por aporte.
+    Aportes entram no fim do mês. Para títulos do Tesouro estima custódia B3
+    de 0,20% a.a. sobre saldo acima de R$ 10 mil; não estima spread de compra,
+    taxa da instituição nem marcação a mercado.
+    """
+    cdi = max(0.0, selic - 0.10)  # aproximação operacional; CDI não é a Selic
+    taxas_anuais = {
+        "Poupança": (1 + (0.005 if selic > 8.5 else 0.70 * selic / 100 / 12)) ** 12 - 1,
+        "Tesouro Selic": selic / 100,
+        "CDB": (1 + cdi / 100) ** (cdb_pct / 100) - 1,
+        "LCI/LCA": (1 + cdi / 100) ** (lci_pct / 100) - 1,
+        "Tesouro IPCA+": (1 + ipca / 100) * (1 + ipca_real / 100) - 1,
+    }
+    taxas_mensais = {k: (1 + v) ** (1 / 12) - 1 for k, v in taxas_anuais.items()}
+    resultados, historicos = {}, {}
+    for nome, taxa_mensal in taxas_mensais.items():
+        lotes = []
+        if valor_inicial > 0:
+            lotes.append({"principal": float(valor_inicial), "saldo": float(valor_inicial), "idade": 0})
+        historico = [{"Mês": 0, "Saldo líquido": float(valor_inicial)}]
+        custo_total = 0.0
+        for mes in range(1, meses + 1):
+            for lote in lotes:
+                lote["saldo"] *= 1 + taxa_mensal
+                lote["idade"] += 1
+            if nome in ("Tesouro Selic", "Tesouro IPCA+"):
+                saldo_bruto = sum(l["saldo"] for l in lotes)
+                # Custódia anual estimada, cobrada mensalmente apenas acima da faixa isenta.
+                taxa_custodia = max(0.0, saldo_bruto - 10000.0) * ((1 + 0.002) ** (1 / 12) - 1)
+                if taxa_custodia:
+                    fator = max(0.0, (saldo_bruto - taxa_custodia) / saldo_bruto) if saldo_bruto else 1.0
+                    for lote in lotes:
+                        lote["saldo"] *= fator
+                    custo_total += taxa_custodia
+            if aporte_mensal > 0:
+                lotes.append({"principal": float(aporte_mensal), "saldo": float(aporte_mensal), "idade": 0})
+            principal_total = sum(l["principal"] for l in lotes)
+            saldo_bruto = sum(l["saldo"] for l in lotes)
+            imposto_estimado = 0.0
+            if nome not in ("Poupança", "LCI/LCA"):
+                for lote in lotes:
+                    ganho = max(0.0, lote["saldo"] - lote["principal"])
+                    imposto_estimado += ganho * aliquota_ir(lote["idade"] * 30)
+            historico.append({"Mês": mes, "Saldo líquido": max(0.0, saldo_bruto - imposto_estimado)})
+        principal_total = sum(l["principal"] for l in lotes)
+        saldo_bruto = sum(l["saldo"] for l in lotes)
+        imposto = 0.0
+        if nome not in ("Poupança", "LCI/LCA"):
+            for lote in lotes:
+                ganho = max(0.0, lote["saldo"] - lote["principal"])
+                imposto += ganho * aliquota_ir(lote["idade"] * 30)
+        saldo_liquido = max(0.0, saldo_bruto - imposto)
+        resultados[nome] = {
+            "investido": principal_total,
+            "rendimento": saldo_liquido - principal_total,
+            "imposto": imposto,
+            "custos": custo_total,
+            "saldo": saldo_liquido,
+            "bruto": saldo_bruto,
+        }
+        historicos[nome] = historico
+    return resultados, historicos, cdi
+
+
+def aba_renda_fixa():
+    st.subheader("Simulador e comparador de renda fixa")
+    st.caption("Compare cenários estimados com aportes mensais, tributação por lote e custos de custódia do Tesouro.")
+    taxas = buscar_taxas_bcb()
+    if taxas["avisos"]:
+        for aviso in taxas["avisos"]:
+            st.warning(aviso)
+    else:
+        st.success("Taxas de referência atualizadas pela API do Banco Central. Cache de 24 horas.")
+    st.caption("Fontes: BCB/SGS — Selic meta (série 432) e IPCA 12 meses (série 13522). O CDI é aproximado como Selic − 0,10 p.p.; ajuste manualmente se desejar.")
+
+    with st.expander("Taxas de mercado e premissas (editáveis)", expanded=True):
+        c1, c2, c3 = st.columns(3)
+        selic = c1.number_input("Meta Selic (% a.a.)", min_value=0.0, max_value=50.0, value=float(taxas["selic"]), step=0.25, key="rf_selic")
+        ipca = c2.number_input("IPCA 12 meses (%)", min_value=0.0, max_value=50.0, value=float(taxas["ipca"]), step=0.1, key="rf_ipca")
+        cdi_ref = max(0.0, selic - 0.10)
+        c3.metric("CDI estimado", f"{cdi_ref:.2f}% a.a.")
+        if st.button("Atualizar taxas do Banco Central", key="rf_atualizar_bcb"):
+            buscar_taxas_bcb.clear()
+            st.rerun()
+
+    st.markdown("#### Parâmetros do investimento")
+    c1, c2, c3 = st.columns(3)
+    inicial = c1.number_input("Valor inicial (R$)", min_value=0.0, value=10000.0, step=500.0, key="rf_inicial")
+    aporte = c2.number_input("Aporte mensal (R$)", min_value=0.0, value=500.0, step=50.0, key="rf_aporte")
+    prazo = c3.selectbox("Prazo", [6, 12, 24, 36, 60], index=2, format_func=lambda x: f"{x} meses", key="rf_prazo")
+    c4, c5, c6 = st.columns(3)
+    cdb_pct = c4.number_input("CDB (% do CDI)", min_value=0.0, max_value=300.0, value=100.0, step=1.0, key="rf_cdb")
+    lci_pct = c5.number_input("LCI/LCA (% do CDI)", min_value=0.0, max_value=300.0, value=90.0, step=1.0, key="rf_lci")
+    ipca_real = c6.number_input("Tesouro IPCA+ — taxa real (% a.a.)", min_value=0.0, max_value=30.0, value=6.5, step=0.1, key="rf_real")
+
+    resultados, historicos, cdi = simular_renda_fixa(float(inicial), float(aporte), int(prazo),
+        float(selic), float(ipca), float(cdb_pct), float(lci_pct), float(ipca_real))
+    melhor = max(resultados, key=lambda nome: resultados[nome]["saldo"])
+    total_aportado = float(inicial) + float(aporte) * int(prazo)
+    st.markdown("#### Resultado da comparação")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Total investido", brl(total_aportado))
+    m2.metric("Maior saldo líquido", brl(resultados[melhor]["saldo"]))
+    m3.metric("Melhor resultado", melhor)
+
+    figura = go.Figure()
+    for nome, serie in historicos.items():
+        df = pd.DataFrame(serie)
+        figura.add_trace(go.Scatter(x=df["Mês"], y=df["Saldo líquido"], name=nome, mode="lines",
+            line={"width": 3 if nome == melhor else 2}))
+    figura.update_layout(title="Evolução do patrimônio líquido", xaxis_title="Mês",
+        yaxis_title="Saldo líquido (R$)", hovermode="x unified", height=470,
+        paper_bgcolor="#09090B", plot_bgcolor="#09090B", font_color="#E4E4E7",
+        legend={"orientation": "h", "y": -0.2}, margin={"l": 10, "r": 10, "t": 55, "b": 75})
+    figura.update_xaxes(gridcolor="#27272A")
+    figura.update_yaxes(gridcolor="#27272A", tickprefix="R$ ", tickformat=",.2f")
+    st.plotly_chart(figura, width="stretch")
+
+    estilo = """
+    <style>
+    .rf-wrap{overflow-x:auto;border:1px solid #27272A;border-radius:12px;margin:8px 0 14px}
+    .rf-table{width:100%;border-collapse:collapse;min-width:760px;font-family:ui-sans-serif,system-ui,sans-serif}
+    .rf-table th{background:#052E1B;color:#00E676;padding:13px 12px;text-align:right;font-size:11px;letter-spacing:.07em;text-transform:uppercase;border-bottom:1px solid #166534;white-space:nowrap}
+    .rf-table th:first-child,.rf-table td:first-child{text-align:left}
+    .rf-table td{padding:13px 12px;color:#E4E4E7;text-align:right;font-size:13px;border-bottom:1px solid #27272A;white-space:nowrap}
+    .rf-table tr:last-child td{border-bottom:0}.rf-table tr:hover td{background:rgba(255,255,255,.035)}
+    .rf-table .winner td{background:rgba(0,230,118,.09);color:#86EFAC;font-weight:700}
+    .rf-table .produto{font-weight:800;color:#FAFAFA}
+    .rf-tag{color:#00E676;font-size:10px;margin-left:7px;letter-spacing:.05em}
+    </style>"""
+    partes = [estilo, '<div class="rf-wrap"><table class="rf-table"><thead><tr><th>Aplicação</th><th>Valor investido</th><th>Rendimento líquido</th><th>Imposto pago</th><th>Custos estimados</th><th>Saldo final líquido</th></tr></thead><tbody>']
+    for nome, r in sorted(resultados.items(), key=lambda item: item[1]["saldo"], reverse=True):
+        classe = "winner" if nome == melhor else ""
+        rotulo = html.escape(nome) + ('<span class="rf-tag">MAIOR RETORNO</span>' if nome == melhor else '')
+        partes.append(f'<tr class="{classe}"><td class="produto">{rotulo}</td><td>{brl(r["investido"])}</td><td>{brl(r["rendimento"])}</td><td>{brl(r["imposto"])}</td><td>{brl(r["custos"])}</td><td>{brl(r["saldo"])}</td></tr>')
+    partes.append('</tbody></table></div>')
+    st.markdown("".join(partes), unsafe_allow_html=True)
+    st.caption("IR aplicado por aporte/lote no resgate: 22,5% até 180 dias; 20% de 181 a 360; 17,5% de 361 a 720; 15% acima de 720 dias. Poupança e LCI/LCA consideradas isentas para pessoa física.")
+    st.caption("Premissas e limitações: aportes no fim de cada mês; prazo de cada aporte considerado em blocos de 30 dias; poupança estimada sem TR (0,5% a.m. quando Selic > 8,5% a.a.; caso contrário, 70% da Selic/12); CDI aproximado pela Selic menos 0,10 p.p.; Tesouro com custódia B3 estimada em 0,20% a.a. sobre saldo acima de R$ 10 mil. Não inclui spread, taxas da instituição, come-cotas (não aplicável aos produtos listados), oscilação de preço/venda antecipada ou mudanças futuras nas taxas. Tesouro IPCA+ pode oscilar por marcação a mercado; resultado representa carregamento até o vencimento, não cotação de venda antecipada.")
+
 def main():
 	barra_lateral()
 	cabecalho()
@@ -1068,7 +1252,7 @@ def main():
 	variacoes = painel_resumo(st.session_state.tickers)
 	painel_radar(resultados, variacoes)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva"])
+		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa"])
 	with abas[0]:
 		aba_ranking(resultados)
 	with abas[1]:
@@ -1087,6 +1271,8 @@ def main():
 		aba_minha_carteira(resultados)
 	with abas[8]:
 		aba_simulador_renda_passiva()
+	with abas[9]:
+		aba_renda_fixa()
 
 
 main()
