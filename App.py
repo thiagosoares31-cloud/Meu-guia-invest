@@ -10,8 +10,7 @@ import yfinance as yf
 
 st.set_page_config(page_title="Análise Fundamentalista B3", page_icon="📈", layout="wide")
 
-TICKERS_PADRAO = 
-     [
+TICKERS_PADRAO = [
     "PETR4.SA", "PETR3.SA", "VALE3.SA", "ITUB4.SA", "BBAS3.SA",
     "BBDC4.SA", "SANB11.SA", "BPAC11.SA", "ITSA4.SA", "WEGE3.SA",
     "TAEE11.SA", "TRPL4.SA", "ELET3.SA", "ENGI11.SA", "EQTL3.SA",
