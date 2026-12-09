@@ -14,10 +14,10 @@ ESTILO_VERDE = "background-color: rgba(0, 230, 118, 0.16); color: #4ADE80; font-
 
 CSS_CABECALHO = """
 <style>
-.block-container { padding-top: 1.2rem; }
+.block-container { padding-top: 2.5rem !important; }
 .topo {
 	display: flex; align-items: center; gap: 10px;
-	padding: 6px 0 10px 0; margin-bottom: 8px;
+	padding: 28px 0 10px 0; margin-bottom: 8px;
 	border-bottom: 1px solid rgba(250, 204, 21, 0.28);
 	font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -55,8 +55,8 @@ TICKERS_PADRAO = [
 	"B3SA3.SA", "SUZB3.SA", "GGBR4.SA", "ABEV3.SA", "EQTL3.SA",
 	"SBSP3.SA", "RADL3.SA", "VIVT3.SA", "CMIG4.SA", "SANB11.SA",
 	"ITSA4.SA", "BBSE3.SA", "CSAN3.SA", "LREN3.SA", "MGLU3.SA",
-	"HAPV3.SA", "RAIL3.SA", "CPLE6.SA", "CSNA3.SA", "USIM5.SA",
-	"KLBN11.SA", "EMBR3.SA", "HYPE3.SA", "TOTS3.SA", "ASAI3.SA",
+	"HAPV3.SA", "RAIL3.SA", "CPLE3.SA", "CSNA3.SA", "USIM5.SA",
+	"KLBN11.SA", "EMBJ3.SA", "HYPE3.SA", "TOTS3.SA", "ASAI3.SA",
 	"GOAU4.SA", "MULT3.SA", "CYRE3.SA", "RDOR3.SA", "FLRY3.SA",
 	"UGPA3.SA", "VBBR3.SA", "CMIN3.SA", "TIMS3.SA", "EGIE3.SA",
 	"ISAE4.SA", "ALOS3.SA", "SMTO3.SA", "ENEV3.SA", "BRAP4.SA",
