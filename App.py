@@ -1,6 +1,9 @@
 import html
 import re
 import time
+from datetime import datetime, date, timedelta, timezone
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ET
 
 import feedparser
 import pandas as pd
@@ -1063,7 +1066,6 @@ def aba_simulador_renda_passiva():
 
 
 # ---------------------- Renda Fixa ----------------------
-from urllib.request import Request, urlopen
 import json
 
 
@@ -1245,6 +1247,205 @@ def aba_renda_fixa():
     st.caption("IR aplicado por aporte/lote no resgate: 22,5% até 180 dias; 20% de 181 a 360; 17,5% de 361 a 720; 15% acima de 720 dias. Poupança e LCI/LCA consideradas isentas para pessoa física.")
     st.caption("Premissas e limitações: aportes no fim de cada mês; prazo de cada aporte considerado em blocos de 30 dias; poupança estimada sem TR (0,5% a.m. quando Selic > 8,5% a.a.; caso contrário, 70% da Selic/12); CDI aproximado pela Selic menos 0,10 p.p.; Tesouro com custódia B3 estimada em 0,20% a.a. sobre saldo acima de R$ 10 mil. Não inclui spread, taxas da instituição, come-cotas (não aplicável aos produtos listados), oscilação de preço/venda antecipada ou mudanças futuras nas taxas. Tesouro IPCA+ pode oscilar por marcação a mercado; resultado representa carregamento até o vencimento, não cotação de venda antecipada.")
 
+
+# ---------------------- Calendário Econômico ----------------------
+FUSO_BRASILIA = timezone(timedelta(hours=-3), "BRT")
+URL_CALENDARIO_FF = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+TRADUCOES_EVENTOS = {
+    "interest rate": "Taxa de Juros", "interest rate decision": "Decisão da Taxa de Juros",
+    "CPI": "Inflação CPI", "core CPI": "Núcleo do CPI", "non-farm payrolls": "Payroll",
+    "nonfarm payrolls": "Payroll", "GDP": "PIB", "gross domestic product": "PIB",
+    "unemployment rate": "Taxa de Desemprego", "employment change": "Variação do Emprego",
+    "retail sales": "Vendas no Varejo", "PPI": "Inflação ao Produtor (PPI)",
+    "PMI": "Índice de Gerentes de Compras (PMI)", "consumer confidence": "Confiança do Consumidor",
+    "FOMC": "Comitê de Política Monetária do Fed (FOMC)", "Fed Chair": "Presidente do Fed",
+    "central bank": "Banco Central", "trade balance": "Balança Comercial",
+    "industrial production": "Produção Industrial", "jobless claims": "Pedidos de Seguro-Desemprego",
+    "initial jobless claims": "Pedidos Iniciais de Seguro-Desemprego",
+    "building permits": "Licenças para Construção", "housing starts": "Início de Construções",
+    "BoE": "Banco da Inglaterra", "ECB": "Banco Central Europeu", "BoJ": "Banco do Japão",
+}
+
+
+def traduzir_evento(nome):
+    texto = str(nome or "Evento econômico")
+    for original, traducao in sorted(TRADUCOES_EVENTOS.items(), key=lambda x: len(x[0]), reverse=True):
+        texto = re.sub(re.escape(original), traducao, texto, flags=re.IGNORECASE)
+    return texto
+
+
+def converter_horario_evento(valor):
+    """Converte timestamps ISO com offset (UTC/EST/EDT) para Brasília."""
+    if not valor or str(valor).strip().lower() in ("all day", "tentative", ""):
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            # O feed pode entregar hora sem offset; nesse caso considera UTC.
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(FUSO_BRASILIA)
+    except (TypeError, ValueError):
+        return None
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def buscar_eventos_economicos_semana():
+    """Busca o calendário público Forex Factory; mantém a tela funcional sem rede."""
+    req = Request(URL_CALENDARIO_FF, headers={"User-Agent": "Mozilla/5.0 (compatible; CalendarioEconomico/1.0)", "Accept": "application/json, application/xml"})
+    with urlopen(req, timeout=12) as resposta:
+        conteudo = resposta.read().decode("utf-8", errors="replace")
+    try:
+        bruto = json.loads(conteudo)
+        if isinstance(bruto, dict):
+            bruto = bruto.get("events", bruto.get("data", []))
+    except json.JSONDecodeError:
+        # Compatibilidade caso o provedor responda XML em vez de JSON.
+        raiz = ET.fromstring(conteudo)
+        bruto = []
+        for item in raiz.findall(".//event"):
+            bruto.append({
+                "title": item.findtext("title") or item.findtext("name"),
+                "country": item.findtext("country"), "date": item.findtext("date") or item.findtext("datetime"),
+                "impact": item.findtext("impact"), "forecast": item.findtext("forecast"),
+                "previous": item.findtext("previous"), "actual": item.findtext("actual"),
+            })
+    eventos = []
+    for item in bruto or []:
+        if not isinstance(item, dict):
+            continue
+        horario = converter_horario_evento(item.get("date") or item.get("datetime"))
+        if horario is None:
+            continue
+        pais = str(item.get("country") or item.get("currency") or "").upper()
+        moeda = {"UNITED STATES": "USD", "US": "USD", "USA": "USD", "EU": "EUR", "EUROZONE": "EUR", "BRAZIL": "BRL", "BR": "BRL"}.get(pais, pais[:3])
+        impacto_raw = str(item.get("impact") or "").lower()
+        impacto = "Alto" if "high" in impacto_raw else ("Médio" if "medium" in impacto_raw else "Baixo")
+        eventos.append({
+            "data": horario.date(), "horario": horario.strftime("%H:%M"), "moeda": moeda,
+            "pais": pais, "nome": traduzir_evento(item.get("title") or item.get("name")),
+            "impacto": impacto, "atual": item.get("actual") or "—",
+            "projecao": item.get("forecast") or "—", "anterior": item.get("previous") or "—",
+            "origem": "Forex Factory",
+        })
+    return eventos
+
+
+def adicionar_eventos_brl():
+    with st.expander("＋ Adicionar / consultar eventos do Brasil (BRL)", expanded=False):
+        st.caption("Inclua datas oficiais de Copom/Selic, IPCA, IBC-Br, Boletim Focus ou outros compromissos econômicos brasileiros. Os eventos adicionados ficam disponíveis nesta sessão.")
+        with st.form("form_evento_brl", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            data_evento = c1.date_input("Data do evento", value=date.today(), key="cal_brl_data")
+            hora_evento = c2.time_input("Horário de Brasília", value=datetime.now().replace(hour=9, minute=0, second=0, microsecond=0).time(), key="cal_brl_hora")
+            nome_evento = st.text_input("Evento", placeholder="Ex.: IPCA — divulgação mensal", key="cal_brl_nome")
+            c3, c4 = st.columns(2)
+            impacto_evento = c3.selectbox("Impacto", ["Alto", "Médio", "Baixo"], key="cal_brl_impacto")
+            valor_evento = c4.text_input("Atual / projeção / anterior (opcional)", placeholder="Ex.: 0,45% / 0,40% / 0,38%")
+            enviado = st.form_submit_button("Adicionar evento BRL")
+            if enviado:
+                if nome_evento.strip():
+                    st.session_state.setdefault("cal_eventos_brl", []).append({
+                        "data": data_evento, "horario": hora_evento.strftime("%H:%M"), "moeda": "BRL",
+                        "pais": "BRASIL", "nome": traduzir_evento(nome_evento.strip()), "impacto": impacto_evento,
+                        "atual": valor_evento.strip() or "—", "projecao": "—", "anterior": "—", "origem": "Adicionado por você",
+                    })
+                    st.success("Evento BRL adicionado.")
+                else:
+                    st.warning("Informe o nome do evento.")
+        cadastrados = st.session_state.get("cal_eventos_brl", [])
+        if cadastrados:
+            st.write("**Eventos BRL cadastrados nesta sessão**")
+            for i, evento in enumerate(cadastrados):
+                c1, c2 = st.columns([5, 1])
+                c1.caption(f"{evento['data'].strftime('%d/%m/%Y')} · {evento['horario']} · {evento['nome']}")
+                if c2.button("Remover", key=f"cal_remover_{i}"):
+                    cadastrados.pop(i)
+                    st.rerun()
+
+
+def renderizar_cartao_evento(evento):
+    impacto = evento.get("impacto", "Baixo")
+    nivel = {"Alto": 3, "Médio": 2, "Baixo": 1}.get(impacto, 1)
+    touros = "".join('<span class="touro ativo">🐂</span>' if i < nivel else '<span class="touro inativo">🐂</span>' for i in range(3))
+    atual = html.escape(str(evento.get("atual", "—")))
+    projecao = html.escape(str(evento.get("projecao", "—")))
+    anterior = html.escape(str(evento.get("anterior", "—")))
+    cor_atual = "#E5E7EB"
+    try:
+        a = float(re.sub(r"[^0-9,.-]", "", atual).replace(".", "").replace(",", "."))
+        ptxt = re.sub(r"[^0-9,.-]", "", projecao).replace(".", "").replace(",", ".")
+        p = float(ptxt) if ptxt else None
+        if p is not None and a != p:
+            cor_atual = "#00E676" if a > p else "#FF5252"
+    except (ValueError, TypeError):
+        pass
+    nome = html.escape(str(evento.get("nome", "Evento econômico")))
+    moeda = html.escape(str(evento.get("moeda", "—")))
+    horario = html.escape(str(evento.get("horario", "—")))
+    origem = html.escape(str(evento.get("origem", "Forex Factory")))
+    return f"""<div class="cal-evento"><div class="cal-lateral"><div class="cal-hora">{horario}</div><div class="cal-moeda">{moeda}</div><div class="cal-touros">{touros}</div></div><div class="cal-conteudo"><div class="cal-nome">{nome}</div><div class="cal-valores"><span>Atual: <b style="color:{cor_atual}">{atual}</b></span><span>Proj.: <b>{projecao}</b></span><span>Anterior: <b>{anterior}</b></span></div><div class="cal-origem">{origem}</div></div></div>"""
+
+
+def aba_calendario():
+    st.subheader("Calendário Econômico")
+    st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Atualização automática a cada 30 minutos.")
+    css = """<style>
+.cal-evento{display:flex;gap:18px;align-items:center;background:#111827;border:1px solid #263244;border-radius:10px;padding:14px 16px;margin:8px 0;color:#E5E7EB}
+.cal-lateral{width:104px;min-width:104px;border-right:1px solid #334155;padding-right:12px;text-align:center}
+.cal-hora{font-size:20px;font-weight:800;color:#F9FAFB;font-variant-numeric:tabular-nums}
+.cal-moeda{font-size:12px;font-weight:800;color:#93C5FD;margin-top:3px;letter-spacing:.08em}
+.cal-touros{white-space:nowrap;margin-top:5px;font-size:13px}.touro.ativo{filter:none;opacity:1}.touro.inativo{filter:grayscale(1);opacity:.22}
+.cal-conteudo{min-width:0;flex:1}.cal-nome{font-size:15px;font-weight:750;color:#F9FAFB;line-height:1.35}
+.cal-valores{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px;font-size:12px;color:#9CA3AF}.cal-valores b{color:#D1D5DB;font-weight:700}
+.cal-origem{font-size:10px;color:#64748B;margin-top:6px}
+@media(max-width:520px){.cal-evento{gap:10px;padding:12px 10px}.cal-lateral{width:78px;min-width:78px;padding-right:8px}.cal-hora{font-size:17px}.cal-nome{font-size:14px}.cal-valores{gap:7px;font-size:11px}}
+</style>"""
+    st.markdown(css, unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    periodo = c1.selectbox("Período", ["Hoje", "Amanhã", "Esta Semana"], key="cal_periodo")
+    pais = c2.selectbox("Moeda / País", ["Todas", "EUA (USD)", "Brasil (BRL)", "Zona do Euro (EUR)"], key="cal_pais")
+    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)"], key="cal_impacto")
+    adicionar_eventos_brl()
+    try:
+        eventos = buscar_eventos_economicos_semana()
+        st.caption("Fonte de eventos internacionais: feed público do Forex Factory.")
+    except Exception as erro:
+        eventos = []
+        st.warning(f"Não foi possível atualizar o feed Forex Factory agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
+    eventos += st.session_state.get("cal_eventos_brl", [])
+    hoje = datetime.now(FUSO_BRASILIA).date()
+    if periodo == "Hoje":
+        eventos = [e for e in eventos if e["data"] == hoje]
+    elif periodo == "Amanhã":
+        eventos = [e for e in eventos if e["data"] == hoje + timedelta(days=1)]
+    else:
+        inicio_semana = hoje - timedelta(days=hoje.weekday())
+        fim_semana = inicio_semana + timedelta(days=6)
+        eventos = [e for e in eventos if inicio_semana <= e["data"] <= fim_semana]
+    mapa_moedas = {"EUA (USD)": "USD", "Brasil (BRL)": "BRL", "Zona do Euro (EUR)": "EUR"}
+    if pais != "Todas":
+        eventos = [e for e in eventos if e.get("moeda") == mapa_moedas[pais]]
+    if impacto_filtro == "Alto Impacto (3 Touros)":
+        eventos = [e for e in eventos if e.get("impacto") == "Alto"]
+    eventos.sort(key=lambda e: (e["data"], e.get("horario", "23:59"), e.get("nome", "")))
+    if not eventos:
+        st.info("Nenhum evento encontrado para os filtros selecionados. Você pode cadastrar divulgações brasileiras na seção acima.")
+        return
+    dia_atual = None
+    for evento in eventos:
+        if evento["data"] != dia_atual:
+            dia_atual = evento["data"]
+            rotulo = "Hoje" if dia_atual == hoje else ("Amanhã" if dia_atual == hoje + timedelta(days=1) else dia_atual.strftime("%A, %d/%m/%Y"))
+            dias_pt = {"Monday": "Segunda-feira", "Tuesday": "Terça-feira", "Wednesday": "Quarta-feira", "Thursday": "Quinta-feira", "Friday": "Sexta-feira", "Saturday": "Sábado", "Sunday": "Domingo"}
+            if "," in rotulo:
+                nome_dia, data_txt = rotulo.split(",", 1)
+                rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
+            st.markdown(f"#### {rotulo}")
+        st.markdown(renderizar_cartao_evento(evento), unsafe_allow_html=True)
+    st.caption(f"{len(eventos)} evento(s) exibido(s). Valores de Atual/Projeção/Anterior dependem da disponibilidade no feed.")
+
+
 def main():
 	barra_lateral()
 	cabecalho()
@@ -1252,7 +1453,7 @@ def main():
 	variacoes = painel_resumo(st.session_state.tickers)
 	painel_radar(resultados, variacoes)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa"])
+		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário"])
 	with abas[0]:
 		aba_ranking(resultados)
 	with abas[1]:
@@ -1273,6 +1474,8 @@ def main():
 		aba_simulador_renda_passiva()
 	with abas[9]:
 		aba_renda_fixa()
+	with abas[10]:
+		aba_calendario()
 
 
 main()
