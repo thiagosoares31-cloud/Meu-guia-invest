@@ -47,22 +47,45 @@ SETORES_PT = {
     "Real Estate": "Imobiliário",
 }
 
-FEEDS = [
-    "https://www.infomoney.com.br/feed/",
-    "https://www.infomoney.com.br/mercados/feed/",
-    "https://www.infomoney.com.br/business/feed/",
-]
-
-PALAVRAS_CHAVE = {
-    "Bancos": ["banco", "bancos", "itaú", "bradesco", "santander", "banco do brasil",
-               "bbas3", "itub4", "bbdc4", "sanb11", "crédito", "selic"],
-    "Energia": ["energia", "elétrica", "elétricas", "eletrobras", "axia", "taesa",
-                "equatorial", "cemig", "aneel", "transmissão"],
-    "Petróleo": ["petróleo", "petrobras", "petr4", "prio", "brent", "opep",
-                 "combustível", "combustíveis", "gasolina", "diesel"],
-    "Varejo": ["varejo", "varejista", "varejistas", "consumo", "magazine luiza",
-               "lojas renner", "raia drogasil", "assaí", "carrefour", "vendas"],
+FEEDS = {
+    "InfoMoney Mercados": "https://www.infomoney.com.br/mercados/feed/",
+    "InfoMoney Onde Investir": "https://www.infomoney.com.br/onde-investir/feed/",
+    "Money Times Mercados": "https://www.moneytimes.com.br/mercados/feed/",
 }
+
+# Aplicado ao título, ao link e às etiquetas da notícia
+BLOQUEIO = re.compile(
+    r"\b(mega[- ]?sena|loterias?|lotof[áa]cil|lotomania|quina|dupla[- ]sena|timemania|"
+    r"dia de sorte|super sete|esportes?|futebol|brasileir[ãa]o|libertadores|"
+    r"copa do (mundo|brasil)|champions league|campeonato|sele[çc][ãa]o brasileira|"
+    r"nba|nfl|f[óo]rmula[- ]1|olimp[íi]adas?|tenista|flamengo|corinthians|palmeiras)\b",
+    re.IGNORECASE,
+)
+
+# A ordem define o desempate entre categorias
+CATEGORIAS = {
+    "Dividendos": r"\b(dividendos?|proventos?|jcp|juros sobre (o )?capital|dividend yield|data[- ]com)\b",
+    "Petróleo e Commodities": (
+        r"\b(petr[óo]leo|petrobras|petr[34]|prio3?|brent|wti|opep|commodit(y|ies)|"
+        r"min[ée]rio|vale3|ouro|soja|milho|caf[ée]|celulose|a[çc]o|g[áa]s natural|diesel|gasolina)\b"
+    ),
+    "Bancos": (
+        r"\b(bancos?(?! central)|banc[áa]ri[oa]s?|ita[úu]|itub4|bradesco|bbdc[34]|santander|"
+        r"sanb11|banco do brasil|bbas3|btg|nubank|inadimpl[êe]ncia)\b"
+    ),
+    "Selic e Macroeconomia": (
+        r"\b(selic|copom|banco central|juros|infla[çc][ãa]o|ipca|igp-m|pib|c[âa]mbio|d[óo]lar|"
+        r"fed|fiscal|focus|tesouro|payroll|desemprego|economia|tarifas?)\b"
+    ),
+}
+EMPRESAS = (
+    r"\b([a-z]{4}(3|4|5|6|11)|a[çc][ãa]o|a[çc][õo]es|ibovespa|bolsa|b3|empresas?|lucro|"
+    r"preju[íi]zo|balan[çc]o|resultados?|ebitda|receita|ipo|opa|fus[ãa]o|aquisi[çc][ãa]o)\b"
+)
+ORDEM_CATEGORIAS = [
+    "Ações e Empresas", "Selic e Macroeconomia", "Dividendos",
+    "Petróleo e Commodities", "Bancos",
+]
 
 
 def numero(valor):
@@ -161,28 +184,53 @@ def normalizar(texto):
     return ticker
 
 
+def classificar(titulo, resumo):
+    # O título tem prioridade; o resumo só decide se o título não bastar
+    for texto in (titulo.lower(), resumo.lower()):
+        pontos = {c: len(re.findall(p, texto)) for c, p in CATEGORIAS.items()}
+        melhor = max(pontos, key=pontos.get)
+        if pontos[melhor]:
+            return melhor
+        if re.search(EMPRESAS, texto):
+            return "Ações e Empresas"
+    return None
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def buscar_noticias():
-    noticias, vistos = [], set()
-    for url in FEEDS:
+    noticias, vistos, falhas = [], set(), []
+    for fonte, url in FEEDS.items():
         feed = feedparser.parse(url, agent="Mozilla/5.0")
+        if not feed.entries:
+            falhas.append(fonte)
         for item in feed.entries:
             link = item.get("link", "")
-            if not link or link in vistos:
+            titulo = html.unescape(item.get("title", "")).strip()
+            if not link or not titulo or link in vistos or titulo.lower() in vistos:
                 continue
-            vistos.add(link)
-            resumo = html.unescape(re.sub(r"<[^>]+>", "", item.get("summary", "")))
+            vistos.update({link, titulo.lower()})
+            etiquetas = " ".join(t.get("term") or "" for t in item.get("tags", []))
+            if BLOQUEIO.search(f"{titulo} {etiquetas} {link.replace('-', ' ')}"):
+                continue
+            resumo = html.unescape(re.sub(r"<[^>]+>", "", item.get("summary", ""))).strip()
+            # Remove o rodapé "O post ... apareceu primeiro em ..."
+            resumo = re.split(r"(O post|The post) ", resumo)[0].strip()
+            categoria = classificar(titulo, resumo)
+            if categoria is None:
+                continue
             data = item.get("published_parsed")
             noticias.append({
-                "titulo": html.unescape(item.get("title", "Sem título")),
+                "titulo": titulo,
                 "link": link,
-                "resumo": resumo.strip(),
+                "resumo": resumo,
+                "categoria": categoria,
+                "fonte": fonte,
                 "ordem": time.strftime("%Y%m%d%H%M", data) if data else "",
                 "data": time.strftime("%d/%m/%Y %H:%M UTC", data) if data else "",
             })
     if not noticias:
         raise ValueError("Nenhuma notícia retornada")
-    return sorted(noticias, key=lambda n: n["ordem"], reverse=True)
+    return sorted(noticias, key=lambda n: n["ordem"], reverse=True), falhas
 
 
 def escapar(texto):
@@ -217,7 +265,7 @@ with st.sidebar:
     if st.button("Atualizar dados"):
         st.cache_data.clear()
         st.rerun()
-    st.caption("Dados: Yahoo Finance e InfoMoney. Conteúdo educacional, não é recomendação.")
+    st.caption("Dados: Yahoo Finance, InfoMoney e Money Times. Não é recomendação.")
 
 st.title("📈 Análise Fundamentalista B3")
 
@@ -238,7 +286,7 @@ if falhas:
     st.warning(f"Sem dados no momento: {', '.join(falhas)}. Use 'Atualizar dados' em alguns minutos.")
 
 aba_ranking, aba_raiox, aba_noticias = st.tabs(
-    ["Ranking e comparador", "Raio-X e gráfico", "Notícias por setor"]
+    ["Ranking e comparador", "Raio-X e gráfico", "Notícias de mercado"]
 )
 
 with aba_ranking:
@@ -357,26 +405,25 @@ with aba_raiox:
         st.dataframe(detalhes, hide_index=True, width="stretch")
 
 with aba_noticias:
-    col1, col2 = st.columns(2)
-    filtro = col1.selectbox("Setor", ["Todos"] + list(PALAVRAS_CHAVE))
-    busca = col2.text_input("Palavra-chave (opcional)").strip().lower()
+    busca = st.text_input("Buscar nas notícias", placeholder="Ex.: Petrobras, IPCA").strip().lower()
     try:
-        noticias = buscar_noticias()
+        noticias, fontes_com_falha = buscar_noticias()
     except Exception:
-        noticias = []
-        st.error("O feed do InfoMoney não respondeu. Tente novamente em alguns minutos.")
+        noticias, fontes_com_falha = [], []
+        st.error("Os feeds não retornaram notícias. Tente novamente em alguns minutos.")
 
-    if filtro != "Todos":
-        padrao = r"\b(" + "|".join(map(re.escape, PALAVRAS_CHAVE[filtro])) + r")\b"
-        noticias = [
-            n for n in noticias
-            if re.search(padrao, f"{n['titulo']} {n['resumo']}".lower())
-        ]
+    if fontes_com_falha:
+        st.warning(f"Sem resposta de: {', '.join(fontes_com_falha)}.")
     if busca:
         noticias = [n for n in noticias if busca in f"{n['titulo']} {n['resumo']}".lower()]
 
-    if not noticias:
-        st.info("Nenhuma manchete encontrada com esse filtro.")
-    for n in noticias[:30]:
-        st.markdown(f"**[{escapar(n['titulo'])}]({n['link']})**")
-        st.caption(n["data"])
+    grupos = {c: [n for n in noticias if n["categoria"] == c] for c in ORDEM_CATEGORIAS}
+    abas = st.tabs(ORDEM_CATEGORIAS)
+    for aba, (categoria, itens) in zip(abas, grupos.items()):
+        with aba:
+            st.caption(f"{len(itens)} notícia(s)")
+            if not itens:
+                st.info("Nenhuma notícia nesta categoria agora.")
+            for n in itens[:20]:
+                st.markdown(f"**[{escapar(n['titulo'])}]({n['link']})**")
+                st.caption(f"{n['fonte']} | {n['data']}")
