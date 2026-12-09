@@ -309,7 +309,8 @@ def aba_preco_teto(resultados):
     st.caption(
         "Margem = (preço justo - cotação) / preço justo. Verde: cotação abaixo do preço calculado. "
         "Dividendos extraordinários podem inflar o teto de Barsi."
-    )def aba_batalha(resultados):
+    )
+    def aba_batalha(resultados):
     escolhidas = st.multiselect(
         "Escolha 2 ou 3 ações", list(resultados), default=list(resultados)[:2],
         max_selections=3, format_func=lambda t: t.replace(".SA", ""),
