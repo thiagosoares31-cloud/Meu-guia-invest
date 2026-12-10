@@ -469,6 +469,168 @@ def aba_ranking(resultados):
 	)
 
 
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def buscar_bases_historico_fundamentalista(ticker):
+	"""Busca demonstrativos anuais e preços para reconstruir indicadores históricos."""
+	acao = yf.Ticker(ticker)
+	try:
+		financials = acao.financials
+	except Exception:
+		financials = pd.DataFrame()
+	try:
+		balance_sheet = acao.balance_sheet
+	except Exception:
+		balance_sheet = pd.DataFrame()
+	try:
+		history = acao.history(period="6y", auto_adjust=True, actions=True)
+	except Exception:
+		history = pd.DataFrame()
+	return financials, balance_sheet, history
+
+
+def _valor_linha(df, coluna, nomes):
+	"""Obtém valor de uma linha de demonstrativo aceitando nomes alternativos do Yahoo."""
+	try:
+		if df is None or df.empty or coluna not in df.columns:
+			return None
+		indice = {str(i).strip().lower(): i for i in df.index}
+		for nome in nomes:
+			chave = str(nome).strip().lower()
+			if chave in indice:
+				valor = numero(df.at[indice[chave], coluna])
+				if valor is not None:
+					return valor
+			# Algumas versões do Yahoo variam a grafia dos nomes das contas.
+			for rotulo, original in indice.items():
+				if chave in rotulo:
+					valor = numero(df.at[original, coluna])
+					if valor is not None:
+						return valor
+	except Exception:
+		pass
+	return None
+
+
+def _preco_no_fechamento_fiscal(history, data_fiscal):
+	try:
+		if history is None or history.empty or "Close" not in history.columns:
+			return None
+		alvo = pd.Timestamp(data_fiscal).date()
+		validos = history[history.index.map(lambda x: x.date() <= alvo)]
+		if validos.empty:
+			return None
+		return numero(validos["Close"].dropna().iloc[-1])
+	except Exception:
+		return None
+
+
+def _indicadores_anuais(ticker, indicador, atuais):
+	"""Retorna quatro exercícios anuais disponíveis e o valor Atual (TTM)."""
+	rotulos = {
+		"lpa": ("LPA", "R$/ação"), "vpa": ("VPA", "R$/ação"),
+		"trailingPE": ("P/L", "x"), "priceToBook": ("P/VP", "x"),
+		"enterpriseToEbitda": ("EV/EBITDA", "x"), "dividendYield": ("Dividend Yield", "%"),
+		"returnOnEquity": ("ROE", "%"), "returnOnAssets": ("ROA", "%"),
+		"profitMargins": ("Margem Líquida", "%"), "ebitdaMargins": ("Margem EBITDA", "%"),
+		"debtToEquity": ("Dívida/Patrimônio", "x"), "currentRatio": ("Liquidez Corrente", "x"),
+	}
+	financeiros, balanco, history = buscar_bases_historico_fundamentalista(ticker)
+	colunas = []
+	try:
+		for coluna in list(financeiros.columns) + list(balanco.columns):
+			if coluna not in colunas and pd.notna(pd.to_datetime(coluna, errors="coerce")):
+				colunas.append(coluna)
+	except Exception:
+		pass
+	colunas.sort(key=lambda c: pd.Timestamp(c), reverse=True)
+	linhas = []
+	for coluna in colunas[:4]:
+		try:
+			data_fiscal = pd.Timestamp(coluna)
+			preco = _preco_no_fechamento_fiscal(history, data_fiscal)
+			receita = _valor_linha(financeiros, coluna, ["Total Revenue", "Operating Revenue", "Revenue"])
+			lucro = _valor_linha(financeiros, coluna, ["Net Income", "Net Income Common Stockholders", "Net Income From Continuing Operations"])
+			ebitda = _valor_linha(financeiros, coluna, ["EBITDA", "Normalized EBITDA"])
+			shares = _valor_linha(financeiros, coluna, ["Diluted Average Shares", "Basic Average Shares", "Ordinary Shares Number", "Share Issued"])
+			if shares is None or shares == 0:
+				shares = _valor_linha(balanco, coluna, ["Ordinary Shares Number", "Share Issued"])
+			patrimonio = _valor_linha(balanco, coluna, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
+			ativos = _valor_linha(balanco, coluna, ["Total Assets"])
+			divida = _valor_linha(balanco, coluna, ["Total Debt", "Long Term Debt And Capital Lease Obligation", "Long Term Debt"])
+			caixa = _valor_linha(balanco, coluna, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"])
+			ativos_circulantes = _valor_linha(balanco, coluna, ["Current Assets", "Total Current Assets"])
+			passivos_circulantes = _valor_linha(balanco, coluna, ["Current Liabilities", "Total Current Liabilities"])
+			eps = _valor_linha(financeiros, coluna, ["Diluted EPS", "Basic EPS"])
+			if eps is None and lucro is not None and shares:
+				eps = lucro / shares
+			vpa = patrimonio / shares if patrimonio is not None and shares else None
+			valores = {
+				"lpa": eps,
+				"vpa": vpa,
+				"trailingPE": preco / eps if preco is not None and eps not in (None, 0) else None,
+				"priceToBook": preco / vpa if preco is not None and vpa not in (None, 0) else None,
+				"enterpriseToEbitda": ((preco * shares + (divida or 0) - (caixa or 0)) / ebitda) if preco is not None and shares and ebitda not in (None, 0) else None,
+				"dividendYield": None,
+				"returnOnEquity": lucro / patrimonio if lucro is not None and patrimonio not in (None, 0) else None,
+				"returnOnAssets": lucro / ativos if lucro is not None and ativos not in (None, 0) else None,
+				"profitMargins": lucro / receita if lucro is not None and receita not in (None, 0) else None,
+				"ebitdaMargins": ebitda / receita if ebitda is not None and receita not in (None, 0) else None,
+				"debtToEquity": divida / patrimonio if divida is not None and patrimonio not in (None, 0) else None,
+				"currentRatio": ativos_circulantes / passivos_circulantes if ativos_circulantes is not None and passivos_circulantes not in (None, 0) else None,
+			}
+			if history is not None and not history.empty and "Dividends" in history.columns:
+				try:
+					inicio = data_fiscal - pd.DateOffset(years=1)
+					divs = history.loc[(history.index > inicio) & (history.index <= data_fiscal), "Dividends"].sum()
+					valores["dividendYield"] = numero(divs / preco) if preco else None
+				except Exception:
+					pass
+			valor = numero(valores.get(indicador))
+			linhas.append({"Período": str(data_fiscal.year), "Valor": valor,
+				"Exibição": "Indisponível" if valor is None else None})
+		except Exception:
+			linhas.append({"Período": str(pd.Timestamp(coluna).year), "Valor": None, "Exibição": "Indisponível"})
+	# Mantém quatro anos visíveis mesmo quando o Yahoo não fornece algum exercício.
+	anos_presentes = {x["Período"] for x in linhas}
+	for ano in range(datetime.now().year - 1, datetime.now().year - 5, -1):
+		if str(ano) not in anos_presentes:
+			linhas.append({"Período": str(ano), "Valor": None, "Exibição": "Indisponível"})
+	linhas.sort(key=lambda x: int(x["Período"]), reverse=True)
+	linhas = linhas[:4]
+	atual = numero(atuais.get(indicador))
+	linhas.append({"Período": "Atual (TTM)", "Valor": atual,
+		"Exibição": "Indisponível" if atual is None else None})
+	return linhas, rotulos.get(indicador, (indicador, ""))[1]
+
+
+def mostrar_historico_indicador(ticker, indicador, atuais):
+	rotulos = {
+		"lpa": "LPA", "vpa": "VPA", "trailingPE": "P/L", "priceToBook": "P/VP",
+		"enterpriseToEbitda": "EV/EBITDA", "dividendYield": "Dividend Yield",
+		"returnOnEquity": "ROE", "returnOnAssets": "ROA", "profitMargins": "Margem Líquida",
+		"ebitdaMargins": "Margem EBITDA", "debtToEquity": "Dívida/Patrimônio", "currentRatio": "Liquidez Corrente",
+	}
+	unidade = "R$/ação" if indicador in ("lpa", "vpa") else ("%" if indicador in ("dividendYield", "returnOnEquity", "returnOnAssets", "profitMargins", "ebitdaMargins") else "x")
+	try:
+		with st.spinner(f"Carregando histórico de {rotulos.get(indicador, indicador)}..."):
+			linhas, unidade = _indicadores_anuais(ticker, indicador, atuais)
+		df = pd.DataFrame(linhas)
+		validos = df.dropna(subset=["Valor"]).copy()
+		if validos.empty:
+			st.info("Histórico indisponível no Yahoo Finance para este indicador.")
+		else:
+			grafico = validos.set_index("Período")[["Valor"]]
+			st.bar_chart(grafico, y="Valor", height=220)
+			df["Valor"] = df["Valor"].map(lambda v: "Indisponível" if numero(v) is None else
+				(f"{v * 100:.2f}%" if unidade == "%" else (f"R$ {v:.2f}" if unidade == "R$/ação" else f"{v:.2f}x")).replace(".", ","))
+			st.dataframe(df[["Período", "Valor"]], hide_index=True, use_container_width=True)
+			faltantes = df[df["Valor"] == "Indisponível"]["Período"].tolist()
+			if faltantes:
+				st.caption("Dado indisponível para: " + ", ".join(faltantes) + ".")
+	except Exception as erro:
+		st.warning(f"Não foi possível carregar o histórico deste indicador: {erro}")
+
 def aba_raiox(resultados):
 	if not resultados:
 		st.info("Nenhuma ação carregada.")
@@ -498,6 +660,30 @@ def aba_raiox(resultados):
 	tabela_html(pd.DataFrame(r["detalhes"]), formatos={
 		"Pontos": lambda v: num_br(v, 1),
 	})
+
+	# Indicadores atuais e seus históricos individuais (4 exercícios + TTM).
+	titulo_secao("Indicadores fundamentalistas · Histórico de 4 anos + Atual")
+	indicadores_tela = [
+		("lpa", "LPA", "R$/ação"), ("vpa", "VPA", "R$/ação"),
+		("trailingPE", "P/L", "x"), ("priceToBook", "P/VP", "x"),
+		("enterpriseToEbitda", "EV/EBITDA", "x"), ("dividendYield", "Dividend Yield", "%"),
+		("returnOnEquity", "ROE", "%"), ("returnOnAssets", "ROA", "%"),
+		("profitMargins", "Margem Líquida", "%"), ("ebitdaMargins", "Margem EBITDA", "%"),
+		("debtToEquity", "Dívida/Patrimônio", "x"), ("currentRatio", "Liquidez Corrente", "x"),
+	]
+	for inicio in range(0, len(indicadores_tela), 3):
+		cols = st.columns(3)
+		for coluna, (chave, nome, formato) in zip(cols, indicadores_tela[inicio:inicio + 3]):
+			valor = r.get(chave)
+			if formato == "R$/ação":
+				texto = brl(valor)
+			else:
+				texto = formatar(valor, formato)
+			with coluna:
+				st.metric(nome, texto)
+				with st.popover("📊 Histórico"):
+					st.caption(f"{nome} · {escolhido.replace('.SA', '')}")
+					mostrar_historico_indicador(escolhido, chave, r)
 
 
 def aba_preco_teto(resultados):
