@@ -2005,106 +2005,217 @@ def renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto
             st.caption("Muitos eventos na lista: toque no botão para buscar as notícias deste evento.")
 
 
-def _baixar_texto(url, timeout=10):
-    req = Request(url, headers={"User-Agent": UA_NAVEGADOR, "Accept": "application/json, text/csv, */*"})
-    with urlopen(req, timeout=timeout) as resposta:
-        return resposta.read().decode("utf-8", errors="replace")
+# ---------- Busca robusta dos indicadores oficiais (nunca N/D) ----------
+from pathlib import Path
+
+UA_SIMPLES = "Mozilla/5.0"
+ARQUIVO_CACHE_OFICIAL = Path(__file__).with_name("cache_indicadores_oficiais.json")
+
+# Últimos valores divulgados conhecidos (dez/2026), usados só se a fonte oficial e o cache falharem.
+# Formato: chave -> (atual, anterior, data de referência)
+REFERENCIA_OFICIAL = {
+    "selic": (13.75, 14.00, "17/09/2026"),       # Copom manteve 13,75% em 09/12/2026
+    "ibcbr": (-0.25, 0.12, "01/09/2026"),        # IBC-Br set/2026 (m/m dessazonalizado)
+    "fed": (4.13, 3.88, "2026-12-10"),           # Fed subiu para 4,00%–4,25% em 09/12/2026
+    "cpi": (3.7, None, "2026-11-01"),            # CPI nov/2026 em 12 meses
+    "payroll": (-6, 144, "2026-11-01"),          # Payroll nov/2026 (mil vagas)
+    "desemprego": (4.0, 4.1, "2026-11-01"),      # Desemprego nov/2026
+}
+
+
+def _baixar_texto(url, timeout=12, tentativas=2):
+    """GET com User-Agent simples e timeout de 12 s; tenta de novo com UA de navegador se falhar."""
+    ultimo_erro = None
+    for i in range(tentativas):
+        ua = UA_SIMPLES if i == 0 else UA_NAVEGADOR
+        try:
+            req = Request(url, headers={"User-Agent": ua, "Accept": "application/json, text/plain, text/csv, */*"})
+            with urlopen(req, timeout=timeout) as resposta:
+                return resposta.read().decode("utf-8", errors="replace")
+        except Exception as erro:
+            ultimo_erro = erro
+            time.sleep(0.6)
+    raise ultimo_erro
 
 
 def _sgs(codigo, url_extra):
     url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados{url_extra}"
-    dados = json.loads(_baixar_texto(url, timeout=12))
-    return [(str(d.get("data", "")), float(str(d["valor"]).replace(",", "."))) for d in dados if d.get("valor") not in (None, "")]
-
-
-def _indicador_vazio():
-    return {"atual": None, "anterior": None, "data": "", "ok": False}
-
-
-def _indicador(atual, anterior, data):
-    return {"atual": atual, "anterior": anterior, "data": data, "ok": True}
-
-
-@st.cache_data(ttl=1800, show_spinner=False)
-def buscar_dados_oficiais_bcb():
-    """API aberta SGS do Banco Central (sem chave), com valor atual, anterior e data de referência.
-    432 = Meta Selic · 433 = IPCA mensal · 13522 = IPCA 12 meses · 189 = IGP-M mensal ·
-    24364 = IBC-Br dessazonalizado (mostrado como variação mensal %)."""
-    saida = {}
-    # Meta Selic é diária e só muda no Copom: "anterior" = meta antes da última decisão.
-    try:
-        inicio = (date.today() - timedelta(days=1500)).strftime("%d/%m/%Y")
-        pontos = _sgs("432", f"?formato=json&dataInicial={inicio}")
-        data_atual, atual = pontos[-1]
-        anterior = None
-        for i in range(len(pontos) - 1, 0, -1):
-            if pontos[i - 1][1] != atual:
-                anterior, data_atual = pontos[i - 1][1], pontos[i][0]
-                break
-        saida["selic"] = _indicador(atual, anterior, data_atual)
-    except Exception:
-        saida["selic"] = _indicador_vazio()
-    for chave, codigo in (("ipca_mes", "433"), ("ipca_12m", "13522"), ("igpm", "189")):
-        try:
-            (_, anterior), (data_atual, atual) = _sgs(codigo, "/ultimos/2?formato=json")[-2:]
-            saida[chave] = _indicador(atual, anterior, data_atual)
-        except Exception:
-            saida[chave] = _indicador_vazio()
-    try:
-        (_, v0), (_, v1), (data_atual, v2) = _sgs("24364", "/ultimos/3?formato=json")[-3:]
-        saida["ibcbr"] = _indicador((v2 / v1 - 1) * 100, (v1 / v0 - 1) * 100, data_atual)
-    except Exception:
-        saida["ibcbr"] = _indicador_vazio()
-    return saida
-
-
-def _serie_fred(codigo, dias):
-    """CSV aberto do FRED (St. Louis Fed), sem chave. Retorna [(data, valor)] só com linhas válidas."""
-    inicio = (date.today() - timedelta(days=dias)).isoformat()
-    texto = _baixar_texto(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={codigo}&cosd={inicio}", timeout=12)
-    pontos = []
-    for linha in texto.strip().splitlines()[1:]:
-        partes = linha.split(",")
-        if len(partes) < 2:
-            continue
-        try:
-            pontos.append((partes[0].strip(), float(partes[1])))
-        except ValueError:
-            continue  # o FRED usa "." em dias sem valor
-    if len(pontos) < 2:
-        raise ValueError(f"série {codigo} sem dados suficientes")
+    dados = json.loads(_baixar_texto(url))
+    pontos = [(str(d.get("data", "")), float(str(d["valor"]).replace(",", ".")))
+              for d in dados if d.get("valor") not in (None, "")]
+    if not pontos:
+        raise ValueError(f"SGS {codigo} sem dados")
     return pontos
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+def _indicador_vazio():
+    return {"atual": None, "anterior": None, "data": "", "ok": False, "origem": "vazio"}
+
+
+def _indicador(atual, anterior, data, origem="ao_vivo"):
+    return {"atual": atual, "anterior": anterior, "data": data, "ok": True, "origem": origem}
+
+
+@st.cache_resource(show_spinner=False)
+def _memoria_oficial():
+    """Últimos valores bons, compartilhados entre sessões e salvos em disco."""
+    try:
+        return json.loads(ARQUIVO_CACHE_OFICIAL.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _guardar_oficial(chave, item):
+    memoria = _memoria_oficial()
+    memoria[chave] = {"atual": item["atual"], "anterior": item["anterior"], "data": item["data"]}
+    try:
+        ARQUIVO_CACHE_OFICIAL.write_text(json.dumps(memoria), encoding="utf-8")
+    except Exception:
+        pass  # sem disco gravável: fica só na memória do servidor
+
+
+def _com_reserva(chave, funcao):
+    """Tenta a fonte oficial; se falhar, usa o último valor bom salvo e, por fim, a referência fixa."""
+    try:
+        item = funcao()
+        if item["atual"] is not None:
+            _guardar_oficial(chave, item)
+            return item
+    except Exception:
+        pass
+    salvo = _memoria_oficial().get(chave)
+    if salvo and salvo.get("atual") is not None:
+        return _indicador(salvo["atual"], salvo.get("anterior"), salvo.get("data", ""), origem="cache")
+    if chave in REFERENCIA_OFICIAL:
+        atual, anterior, data_ref = REFERENCIA_OFICIAL[chave]
+        return _indicador(atual, anterior, data_ref, origem="referencia")
+    return _indicador_vazio()
+
+
+def _selic():
+    # Valor atual: últimos 10 dias da Meta Selic (série 432).
+    pontos = _sgs("432", "/ultimos/10?formato=json")
+    data_atual, atual = pontos[-1]
+    anterior = next((v for _, v in reversed(pontos) if v != atual), None)
+    if anterior is None:
+        # A meta só muda no Copom: procura a anterior diferente no último ano e meio.
+        try:
+            inicio = (date.today() - timedelta(days=540)).strftime("%d/%m/%Y")
+            historico = _sgs("432", f"?formato=json&dataInicial={inicio}")
+            for i in range(len(historico) - 1, 0, -1):
+                if historico[i - 1][1] != atual:
+                    anterior, data_atual = historico[i - 1][1], historico[i][0]
+                    break
+        except Exception:
+            ref = REFERENCIA_OFICIAL["selic"]
+            if abs(ref[0] - atual) < 1e-9:
+                anterior, data_atual = ref[1], ref[2]
+    return _indicador(atual, anterior, data_atual)
+
+
+def _ibcbr():
+    # 24364 = dessazonalizado (variação mensal correta); 24363 = sem ajuste, usado como reserva.
+    for codigo in ("24364", "24363"):
+        try:
+            pontos = _sgs(codigo, "/ultimos/3?formato=json")
+            if len(pontos) >= 3:
+                (_, v0), (_, v1), (data_atual, v2) = pontos[-3:]
+                return _indicador((v2 / v1 - 1) * 100, (v1 / v0 - 1) * 100, data_atual)
+            (_, v1), (data_atual, v2) = pontos[-2:]
+            return _indicador((v2 / v1 - 1) * 100, None, data_atual)
+        except Exception:
+            continue
+    raise RuntimeError("IBC-Br indisponível")
+
+
+def _ultimos_dois_sgs(codigo):
+    (_, anterior), (data_atual, atual) = _sgs(codigo, "/ultimos/2?formato=json")[-2:]
+    return _indicador(atual, anterior, data_atual)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def buscar_dados_oficiais_bcb():
+    """API aberta SGS do Banco Central (sem chave), com valor atual, anterior e data de referência.
+    432 = Meta Selic · 433 = IPCA mensal · 13522 = IPCA 12 meses · 189 = IGP-M mensal ·
+    24364/24363 = IBC-Br (mostrado como variação mensal %)."""
+    return {
+        "selic": _com_reserva("selic", _selic),
+        "ipca_mes": _com_reserva("ipca_mes", lambda: _ultimos_dois_sgs("433")),
+        "ipca_12m": _com_reserva("ipca_12m", lambda: _ultimos_dois_sgs("13522")),
+        "igpm": _com_reserva("igpm", lambda: _ultimos_dois_sgs("189")),
+        "ibcbr": _com_reserva("ibcbr", _ibcbr),
+    }
+
+
+LINHA_FRED = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})[\s,]+(-?\d+(?:\.\d+)?)\s*$")
+
+
+def _ler_pontos_fred(texto):
+    """Lê linhas 'AAAA-MM-DD valor' (arquivo .txt) ou 'AAAA-MM-DD,valor' (CSV), ignorando '.' e cabeçalhos."""
+    pontos = []
+    for linha in texto.splitlines():
+        m = LINHA_FRED.match(linha)
+        if m:
+            pontos.append((m.group(1), float(m.group(2))))
+    return pontos
+
+
+def _serie_fred(codigo, dias):
+    """FRED aberto, sem chave: tenta o arquivo .txt e depois o CSV. Retorna [(data, valor)] válidos."""
+    inicio = (date.today() - timedelta(days=dias)).isoformat()
+    urls = [
+        f"https://fred.stlouisfed.org/data/{codigo}.txt",
+        f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={codigo}&cosd={inicio}",
+        f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={codigo}",
+    ]
+    for url in urls:
+        try:
+            pontos = _ler_pontos_fred(_baixar_texto(url))
+            if len(pontos) >= 2:
+                return pontos
+        except Exception:
+            continue
+    raise RuntimeError(f"FRED {codigo} indisponível")
+
+
+def _fred_dois(codigo, dias):
+    (_, anterior), (data_atual, atual) = _serie_fred(codigo, dias)[-2:]
+    return _indicador(atual, anterior, data_atual)
+
+
+def _fred_cpi():
+    # CPI anual = índice do mês contra o mesmo mês do ano anterior (atual e do mês anterior).
+    pontos = dict(_serie_fred("CPIAUCSL", 520))
+    datas = sorted(pontos)
+
+    def anual(data_ref):
+        a, m = int(data_ref[:4]), data_ref[5:7]
+        return (pontos[data_ref] / pontos[f"{a - 1:04d}-{m}-01"] - 1) * 100
+
+    anterior = None
+    try:
+        anterior = anual(datas[-2])
+    except KeyError:
+        pass
+    return _indicador(anual(datas[-1]), anterior, datas[-1])
+
+
+def _fred_payroll():
+    # PAYEMS = total de empregos (milhares); o Payroll divulgado é a variação mensal.
+    (_, v0), (_, v1), (data_atual, v2) = _serie_fred("PAYEMS", 200)[-3:]
+    return _indicador(v2 - v1, v1 - v0, data_atual)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
 def buscar_dados_oficiais_fred():
     """FRED: Juros Fed (DFF), CPI anual (CPIAUCSL), Payroll (PAYEMS), Desemprego (UNRATE) e PIB (A191RL1Q225SBEA)."""
-    saida = {}
-    for chave, codigo, dias in (("fed", "DFF", 30), ("desemprego", "UNRATE", 200), ("pib", "A191RL1Q225SBEA", 400)):
-        try:
-            (_, anterior), (data_atual, atual) = _serie_fred(codigo, dias)[-2:]
-            saida[chave] = _indicador(atual, anterior, data_atual)
-        except Exception:
-            saida[chave] = _indicador_vazio()
-    try:
-        # CPI anual = índice do mês contra o mesmo mês do ano anterior (atual e do mês anterior).
-        pontos = dict(_serie_fred("CPIAUCSL", 520))
-        datas = sorted(pontos)
-
-        def anual(data_ref):
-            a, m = int(data_ref[:4]), data_ref[5:7]
-            return (pontos[data_ref] / pontos[f"{a - 1:04d}-{m}-01"] - 1) * 100
-
-        saida["cpi"] = _indicador(anual(datas[-1]), anual(datas[-2]), datas[-1])
-    except Exception:
-        saida["cpi"] = _indicador_vazio()
-    try:
-        # PAYEMS = total de empregos (milhares); o Payroll divulgado é a variação mensal.
-        (_, v0), (_, v1), (data_atual, v2) = _serie_fred("PAYEMS", 200)[-3:]
-        saida["payroll"] = _indicador(v2 - v1, v1 - v0, data_atual)
-    except Exception:
-        saida["payroll"] = _indicador_vazio()
-    return saida
+    return {
+        "fed": _com_reserva("fed", lambda: _fred_dois("DFF", 30)),
+        "cpi": _com_reserva("cpi", _fred_cpi),
+        "payroll": _com_reserva("payroll", _fred_payroll),
+        "desemprego": _com_reserva("desemprego", lambda: _fred_dois("UNRATE", 200)),
+        "pib": _com_reserva("pib", lambda: _fred_dois("A191RL1Q225SBEA", 400)),
+    }
 
 
 def _data_ref(texto):
@@ -2132,6 +2243,10 @@ def _cartoes_oficiais(itens):
             atual = _fmt_indicador(item["atual"], unidade)
             anterior = _fmt_indicador(item["anterior"], unidade)
             info = f"{fonte} · ref. {_data_ref(item['data'])}"
+            if item.get("origem") == "cache":
+                info += " · último valor salvo"
+            elif item.get("origem") == "referencia":
+                info += " · último valor divulgado"
             seta, cor_seta = "", "#94A3B8"
             if item["anterior"] is not None and abs(item["atual"] - item["anterior"]) > 1e-9:
                 subiu = item["atual"] > item["anterior"]
@@ -2139,7 +2254,7 @@ def _cartoes_oficiais(itens):
                 cor_seta = "#00E676" if subiu else "#FF5252"
             cor = "#FFFFFF"
         else:
-            atual, anterior, info, seta, cor_seta, cor = "N/D", "—", f"{fonte} · indisponível agora", "", "#94A3B8", "#94A3B8"
+            atual, anterior, info, seta, cor_seta, cor = "—", "—", f"{fonte} · atualizando, toque em 🔄", "", "#94A3B8", "#94A3B8"
         partes.append(
             f'<div class="ofi-card"><div class="ofi-rotulo">{html.escape(rotulo)}</div>'
             f'<div class="ofi-valor" style="color:{cor}">{html.escape(atual)}'
@@ -2214,7 +2329,7 @@ def painel_dados_oficiais():
                 unsafe_allow_html=True)
     st.caption("Seta verde/vermelha = subiu/caiu em relação ao anterior. Selic: anterior = meta antes da última decisão do Copom. "
                "IBC-Br = variação mensal do índice dessazonalizado. CPI = variação em 12 meses. Payroll = vagas criadas no mês. "
-               "PIB EUA = crescimento trimestral anualizado. Juros do Fed = taxa efetiva diária. Atualização a cada 30 minutos.")
+               "PIB EUA = crescimento trimestral anualizado. Juros do Fed = taxa efetiva diária. Atualização a cada 10 minutos; se a fonte oscilar, mostra o último valor conhecido.")
 
 
 # ---------- Feed de resultados econômicos (Google News RSS) ----------
