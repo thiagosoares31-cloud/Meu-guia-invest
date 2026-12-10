@@ -1660,13 +1660,77 @@ def evento_ja_passou(evento):
     return datetime.now(FUSO_SAO_PAULO) >= momento
 
 
-def link_resultado_oficial(evento):
-    """Busca no Google News pelo resultado oficial do evento na data da divulgação."""
+def consulta_resultado_oficial(evento):
     nome = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", str(evento.get("nome", "")))).strip()
     pais = PAISES_NOTICIAS.get(evento.get("moeda", ""), "")
     data_txt = evento["data"].strftime("%d/%m/%Y") if hasattr(evento.get("data"), "strftime") else ""
-    consulta = " ".join(x for x in (nome, pais, "resultado", data_txt) if x)
-    return f"https://news.google.com/search?q={quote(consulta)}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+    return " ".join(x for x in (nome, pais, "resultado", data_txt) if x)
+
+
+def link_resultado_oficial(evento):
+    """Busca no Google News pelo resultado oficial do evento na data da divulgação."""
+    return f"https://news.google.com/search?q={quote(consulta_resultado_oficial(evento))}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+
+
+# Primeiro percentual ou número com unidade na manchete: +1,5% · -0,3% · 3,1% · 215 mil · 0,25 p.p.
+PADRAO_VALOR_MANCHETE = re.compile(
+    r"(?<![\w,.])([+\-−]?\d{1,3}(?:\.\d{3})*(?:,\d+)?|[+\-−]?\d+(?:[.,]\d+)?)"
+    r"\s?(%|p\.\s?p\.?|pontos? percentua(?:l|is)|mil\b|milh(?:ão|ões)\b|bilh(?:ão|ões)\b|vagas\b)",
+    re.IGNORECASE,
+)
+
+
+def extrair_valor_manchete(titulo):
+    achado = PADRAO_VALOR_MANCHETE.search(str(titulo or ""))
+    if not achado:
+        return None
+    numero_txt, unidade = achado.group(1).replace("−", "-"), achado.group(2).strip()
+    unidade = "%" if unidade == "%" else " " + re.sub(r"\s+", "", unidade) if unidade.lower().startswith("p.") else " " + unidade
+    return f"{numero_txt}{unidade}".replace(" %", "%")
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def buscar_resultado_noticia(consulta, data_evento_iso):
+    """Lê o RSS do Google News Brasil e pega a 1ª manchete (do dia do evento em diante) com um número divulgado."""
+    url = URL_GOOGLE_NEWS.format(consulta=quote(consulta))
+    req = Request(url, headers={"User-Agent": UA_NAVEGADOR})
+    with urlopen(req, timeout=8) as resposta:
+        feed = feedparser.parse(resposta.read())
+    data_evento = date.fromisoformat(data_evento_iso)
+    candidatas = []
+    for entrada in feed.entries:
+        publicado = entrada.get("published_parsed")
+        dt = datetime(*publicado[:6], tzinfo=timezone.utc).astimezone(FUSO_BRASILIA) if publicado else None
+        if dt is not None and dt.date() < data_evento:
+            continue  # notícia antiga, de antes da divulgação
+        fonte = entrada["source"].get("title", "") if isinstance(entrada.get("source"), dict) else ""
+        titulo = entrada.get("title", "")
+        if fonte and titulo.endswith(f" - {fonte}"):
+            titulo = titulo[: -len(f" - {fonte}")]
+        candidatas.append({"titulo": titulo, "link": entrada.get("link", ""), "fonte": fonte,
+                           "valor": extrair_valor_manchete(titulo), "data": dt})
+    candidatas.sort(key=lambda c: c["data"] or datetime(1970, 1, 1, tzinfo=timezone.utc))
+    com_valor = [c for c in candidatas if c["valor"]]
+    if com_valor:
+        return com_valor[0]  # primeira manchete publicada com número = o mais perto da divulgação
+    return candidatas[0] if candidatas else None
+
+
+def anexar_resultados_noticias(eventos, limite=20):
+    """Para eventos já passados sem número no feed, busca o valor nas manchetes (em paralelo)."""
+    pendentes = [e for e in eventos if valor_numerico(e.get("atual")) is None and evento_ja_passou(e)][:limite]
+    if not pendentes:
+        return
+
+    def buscar(evento):
+        try:
+            return buscar_resultado_noticia(consulta_resultado_oficial(evento), evento["data"].isoformat())
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        for evento, resultado in zip(pendentes, executor.map(buscar, pendentes)):
+            evento["resultado_noticia"] = resultado
 
 
 def comparar_resultado(evento):
@@ -1723,8 +1787,12 @@ def html_cabecalho_evento(evento, status, favoravel):
     if status == "aguardando":
         valor_atual = "⏳ Aguardando"
     elif status == "divulgado":
-        link = html.escape(link_resultado_oficial(evento), quote=True)
-        valor_atual = f'<a class="cal-link-divulgado" href="{link}" target="_blank" rel="noopener noreferrer">✅ Divulgado (ver resultado)</a>'
+        noticia = evento.get("resultado_noticia") or {}
+        link = html.escape(noticia.get("link") or link_resultado_oficial(evento), quote=True)
+        if noticia.get("valor"):
+            valor_atual = f'<a class="cal-link-divulgado cal-valor-noticia" href="{link}" target="_blank" rel="noopener noreferrer">{html.escape(noticia["valor"])}</a>'
+        else:
+            valor_atual = f'<a class="cal-link-divulgado" href="{link}" target="_blank" rel="noopener noreferrer">✅ Divulgado (ver resultado)</a>'
     else:
         valor_atual = atual
     return (
@@ -1736,8 +1804,21 @@ def html_cabecalho_evento(evento, status, favoravel):
         '<span class="cal-card-valores">'
         f'<span>Atual <b style="color:{cor_atual}">{valor_atual}</b></span>'
         f'<span>Proj. <b>{projecao}</b></span><span>Ant. <b>{anterior}</b></span>'
-        '</span></div>'
+        '</span>' + html_manchete_resultado(evento, status) + '</div>'
     )
+
+
+def html_manchete_resultado(evento, status):
+    noticia = evento.get("resultado_noticia") if status == "divulgado" else None
+    if not noticia or not noticia.get("titulo"):
+        return ""
+    titulo = noticia["titulo"]
+    if len(titulo) > 120:
+        titulo = titulo[:117].rsplit(" ", 1)[0] + "…"
+    link = html.escape(noticia.get("link") or link_resultado_oficial(evento), quote=True)
+    fonte = f' · {html.escape(noticia["fonte"])}' if noticia.get("fonte") else ""
+    return (f'<a class="cal-manchete" href="{link}" target="_blank" rel="noopener noreferrer">'
+            f'📰 {html.escape(titulo)}<span class="cal-manchete-fonte">{fonte}</span></a>')
 
 
 def html_resumo_numeros(evento, status, favoravel):
@@ -1761,13 +1842,17 @@ def html_resumo_numeros(evento, status, favoravel):
     for rotulo, chave, cor in (("Atual", "atual", cor_atual), ("Projeção", "projecao", "#E5E7EB"), ("Anterior", "anterior", "#9CA3AF")):
         valor = html.escape(str(evento.get(chave) or "—"))
         if chave == "atual" and status == "divulgado":
-            valor = "✅ Divulgado"
+            noticia = evento.get("resultado_noticia") or {}
+            valor = html.escape(noticia["valor"]) if noticia.get("valor") else "✅ Divulgado"
         elif chave == "atual" and status == "aguardando":
             valor = "⏳"
         cartoes += f'<div class="cal-num"><div class="cal-num-rotulo">{rotulo}</div><div class="cal-num-valor" style="color:{cor}">{valor}</div></div>'
     origem = html.escape(str(evento.get("origem", "Forex Factory")))
     if status == "divulgado":
-        link = html.escape(link_resultado_oficial(evento), quote=True)
+        noticia = evento.get("resultado_noticia") or {}
+        link = html.escape(noticia.get("link") or link_resultado_oficial(evento), quote=True)
+        if noticia.get("valor"):
+            texto_tag = "✅ Divulgado · número da manchete"
         etiqueta = f'<a class="cal-tag {classe_tag}" href="{link}" target="_blank" rel="noopener noreferrer">{texto_tag} ↗</a>'
     else:
         etiqueta = f'<span class="cal-tag {classe_tag}">{texto_tag}</span>'
@@ -2040,7 +2125,8 @@ def painel_dados_oficiais():
 
 
 def limpar_cache_calendario():
-    for funcao in (buscar_eventos_forexfactory, buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred):
+    for funcao in (buscar_eventos_forexfactory, buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred,
+                   buscar_resultado_noticia):
         funcao.clear()
     st.session_state.pop("cal_noticias_cache", None)
 
@@ -2075,6 +2161,10 @@ def aba_calendario():
 .tag-aguardando{color:#FACC15;background:rgba(250,204,21,.10);border-color:rgba(250,204,21,.35)}
 .tag-divulgado{color:#00E676!important;background:rgba(0,230,118,.08);border-color:rgba(0,230,118,.45);text-decoration:none!important}
 .cal-link-divulgado{color:#00E676!important;text-decoration:none!important;font-weight:800}
+.cal-valor-noticia{color:#FFFFFF!important;font-size:15px}
+.cal-manchete{flex-basis:100%;display:block;order:9;margin-top:2px;padding-top:7px;border-top:1px dashed #263244;color:#CBD5E1!important;font-size:12.5px;line-height:1.4;text-decoration:none!important}
+.cal-manchete:hover{color:#FFFFFF!important}
+.cal-manchete-fonte{color:#64748B}
 .cal-link-divulgado:hover,.tag-divulgado:hover{text-decoration:underline!important}
 .tag-neutra{color:#CBD5E1;background:rgba(148,163,184,.10);border-color:rgba(148,163,184,.30)}
 .cal-fonte{font-size:11px;color:#64748B}
@@ -2124,6 +2214,9 @@ def aba_calendario():
         st.info("Nenhum evento encontrado para os filtros selecionados. Você pode cadastrar divulgações brasileiras na seção acima.")
         return
 
+    eventos = [dict(e) for e in eventos]  # cópias: não altera o cache do feed
+    with st.spinner("Buscando resultados já divulgados nas manchetes..."):
+        anexar_resultados_noticias(eventos)
     consultas = list(dict.fromkeys(consulta_noticias(e) for e in eventos))
     carregar_auto = len(consultas) <= LIMITE_NOTICIAS_AUTOMATICAS
     if carregar_auto:
