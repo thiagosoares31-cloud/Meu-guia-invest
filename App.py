@@ -48,26 +48,25 @@ CSS_CABECALHO = """
 	display: inline-block; width: 6px; height: 6px; border-radius: 50%;
 	background: #00E676; margin-right: 5px; vertical-align: middle;
 }
-/* Tags selecionadas no st.multiselect: verde-neon com texto escuro */
+/* Tags selecionadas no st.multiselect: mesmo padrão das tabelas e do Radar */
 span[data-baseweb="tag"],
 div[data-baseweb="select"] span[data-baseweb="tag"],
 [data-testid="stMultiSelect"] span[data-baseweb="tag"] {
-	background-color: #00E676 !important; background: #00E676 !important;
-	border: 0 !important; border-radius: 6px !important;
-	color: #052E16 !important; font-weight: 800 !important;
+	background-color: #063729 !important; background: #063729 !important;
+	border: 1px solid #00E676 !important; border-radius: 6px !important;
+	color: #00E676 !important; font-weight: 700 !important;
 }
-span[data-baseweb="tag"] span,
-span[data-baseweb="tag"] div,
-[data-testid="stMultiSelect"] span[data-baseweb="tag"] span {
-	color: #052E16 !important; font-weight: 800 !important;
+span[data-baseweb="tag"] *,
+[data-testid="stMultiSelect"] span[data-baseweb="tag"] * {
+	color: #00E676 !important; font-weight: 700 !important;
 }
 span[data-baseweb="tag"] svg,
 span[data-baseweb="tag"] svg path,
 span[data-baseweb="tag"] [role="presentation"] {
-	color: #052E16 !important; fill: #052E16 !important;
+	color: #00E676 !important; fill: #00E676 !important;
 }
 span[data-baseweb="tag"] [role="presentation"]:hover {
-	background-color: rgba(5, 46, 22, 0.15) !important;
+	background-color: rgba(0, 230, 118, 0.15) !important;
 }
 </style>
 <div class="topo">
