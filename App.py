@@ -1381,14 +1381,21 @@ TRADUCOES_EVENTOS = {
     "initial jobless claims": "Pedidos Iniciais de Seguro-Desemprego",
     "building permits": "Licenças para Construção", "housing starts": "Início de Construções",
     "BoE": "Banco da Inglaterra", "ECB": "Banco Central Europeu", "BoJ": "Banco do Japão",
+    "non-farm employment change": "Payroll (Criação de Vagas)", "unemployment claims": "Pedidos de Seguro-Desemprego",
+    "average hourly earnings": "Ganho Médio por Hora", "durable goods orders": "Encomendas de Bens Duráveis",
+    "crude oil inventories": "Estoques de Petróleo Bruto", "existing home sales": "Vendas de Imóveis Usados",
+    "new home sales": "Vendas de Imóveis Novos", "core PCE price index": "Núcleo do PCE",
+    "meeting minutes": "Ata da Reunião", "press conference": "Coletiva de Imprensa", "speaks": "Discursa",
+    "federal funds rate": "Taxa de Juros do Fed", "main refinancing rate": "Taxa de Juros do BCE",
 }
 
 
 def traduzir_evento(nome):
     texto = str(nome or "Evento econômico")
-    for original, traducao in sorted(TRADUCOES_EVENTOS.items(), key=lambda x: len(x[0]), reverse=True):
-        texto = re.sub(re.escape(original), traducao, texto, flags=re.IGNORECASE)
-    return texto
+    # Uma única passada (termos mais longos primeiro) para não traduzir duas vezes: "Core CPI" -> "Núcleo do CPI".
+    mapa = {k.lower(): v for k, v in TRADUCOES_EVENTOS.items()}
+    padrao = "|".join(re.escape(k) for k in sorted(TRADUCOES_EVENTOS, key=len, reverse=True))
+    return re.sub(padrao, lambda m: mapa.get(m.group(0).lower(), m.group(0)), texto, flags=re.IGNORECASE)
 
 
 def converter_horario_evento(valor):
@@ -1427,7 +1434,7 @@ def converter_evento_ff(item):
     }
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False)
 def buscar_eventos_forexfactory():
     """Feed público do Forex Factory (usado como reserva)."""
     req = Request(URL_CALENDARIO_FF, headers={"User-Agent": UA_NAVEGADOR, "Accept": "application/json, application/xml"})
@@ -1520,6 +1527,38 @@ PAISES_NOTICIAS = {
 # "invertido": True quando um número acima do esperado é negativo para a economia/moeda (ex.: desemprego).
 EXPLICACOES_INDICADORES = [
     {
+        "chaves": ["discursa", "speaks", "coletiva de imprensa", "ata da reuniao", "testif"],
+        "titulo": "Discurso / Ata de Banco Central",
+        "invertido": False,
+        "mede": "Falas de presidentes e diretores de bancos centrais (Fed, BCE, Banco Central do Brasil) ou a ata da última reunião de juros. Não traz um número: o mercado reage ao tom, se é mais duro (juros altos por mais tempo) ou mais brando (cortes à vista).",
+        "acima": "Tom mais duro que o esperado (preocupação com inflação, juros altos por mais tempo): a Bolsa costuma cair e a moeda do país se fortalece. Se for o Fed, o dólar tende a subir frente ao real.",
+        "abaixo": "Tom mais brando que o esperado (sinal de corte de juros): a Bolsa costuma subir e a moeda do país perde força. Se for o Fed, o dólar tende a cair frente ao real e a B3 costuma se beneficiar.",
+    },
+    {
+        "chaves": ["ganho medio por hora", "average hourly earnings", "salario", "earnings"],
+        "titulo": "Salários (Ganho Médio por Hora)",
+        "invertido": False,
+        "mede": "Quanto os salários subiram no período. Salário subindo rápido alimenta o consumo e a inflação de serviços, por isso os bancos centrais acompanham de perto.",
+        "acima": "Salários acima do esperado reforçam o risco de inflação e de juros altos por mais tempo: pressão sobre a Bolsa e dólar mais forte quando o dado é dos EUA.",
+        "abaixo": "Salários abaixo do esperado aliviam a inflação e aumentam as apostas em corte de juros: tende a ajudar a Bolsa e enfraquecer o dólar quando o dado é dos EUA.",
+    },
+    {
+        "chaves": ["bens duraveis", "durable goods", "producao industrial", "industrial production"],
+        "titulo": "Indústria (Produção Industrial / Bens Duráveis)",
+        "invertido": False,
+        "mede": "O ritmo da produção das fábricas ou das encomendas de bens que duram anos (máquinas, veículos, eletrodomésticos). Mostra se empresas estão investindo e produzindo mais.",
+        "acima": "Indústria acima do esperado mostra economia forte: favorece ações cíclicas e a moeda do país, mas pode adiar cortes de juros. Dado americano forte costuma fortalecer o dólar.",
+        "abaixo": "Indústria abaixo do esperado indica desaceleração: pesa sobre ações cíclicas e aumenta as apostas em juros menores. Dado americano fraco tende a enfraquecer o dólar.",
+    },
+    {
+        "chaves": ["imoveis", "home sales", "licencas para construcao", "inicio de construcoes", "housing", "building permits"],
+        "titulo": "Setor Imobiliário",
+        "invertido": False,
+        "mede": "Vendas de imóveis, licenças e início de novas construções. É um setor muito sensível aos juros e antecipa o ritmo da economia.",
+        "acima": "Dado imobiliário acima do esperado mostra economia resistente aos juros: pode adiar cortes e fortalecer o dólar quando é dos EUA; positivo para construtoras e bancos.",
+        "abaixo": "Dado imobiliário abaixo do esperado mostra que os juros estão freando a economia: reforça apostas de corte de juros, o que tende a enfraquecer o dólar e ajudar a Bolsa.",
+    },
+    {
         "chaves": ["seguro-desemprego", "jobless claims", "claimant", "taxa de desemprego", "unemployment", "desemprego"],
         "titulo": "Desemprego / Pedidos de Seguro-Desemprego",
         "invertido": True,
@@ -1536,7 +1575,7 @@ EXPLICACOES_INDICADORES = [
         "abaixo": "Menos vagas que o esperado sinalizam desaceleração e aumentam as apostas em corte de juros. Com dado americano fraco, o dólar tende a cair e emergentes como o Brasil costumam se beneficiar, desde que o número não indique recessão.",
     },
     {
-        "chaves": ["taxa de juros", "juros", "selic", "copom", "fomc", "fed", "interest rate", "cash rate",
+        "chaves": ["taxa de juros", "juros", "selic", "copom", "fomc", "fed", "interest rate", "cash rate", "refinancing rate", "funds rate", "policy rate", "bank rate",
                    "banco central", "banco da inglaterra", "banco do japao"],
         "titulo": "Taxa de Juros (Selic / Fed / Bancos Centrais)",
         "invertido": False,
@@ -2132,6 +2171,21 @@ CSS_CALENDARIO_NOVO = """<style>
 .res-valor{margin-left:auto;font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
 .res-titulo{color:#E5E7EB;font-size:14px;line-height:1.45;margin-top:8px}
 .res-meta{color:#64748B;font-size:11.5px;margin-top:5px}
+.res-lista{display:block}
+.ag-card{background:#111827;border:1px solid #263244;border-left:3px solid #00E676;border-radius:12px;padding:12px 14px;margin:10px 0 4px}
+.ag-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.ag-dia{color:#94A3B8;font-size:12px;font-weight:700}
+.ag-moeda{background:#063729;border:1px solid #00E676;color:#00E676;font-size:11px;font-weight:800;border-radius:6px;padding:1px 7px}
+.ag-nome{color:#F9FAFB;font-size:15px;font-weight:700;margin-top:6px}
+.ag-valores{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px;color:#94A3B8;font-size:13px;font-variant-numeric:tabular-nums}
+.ag-valores b{color:#E2E8F0}
+.cal-bloco{background:#0F172A;border:1px solid #1E293B;border-radius:10px;padding:12px 14px}
+.cal-bloco-titulo{color:#00E676;font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;margin-bottom:6px}
+.cal-bloco-texto{color:#E2E8F0;font-size:14px;line-height:1.5}
+.cal-cenario{border:1px solid #1E293B;border-radius:8px;padding:9px 11px;margin-top:8px;color:#CBD5E1;font-size:13.5px;line-height:1.5}
+.cal-cenario.ativo{border-color:#00E676;background:#06372955}
+.cal-cenario-rotulo{color:#F9FAFB;font-weight:800;margin-bottom:3px}
+.cal-hoje{background:#00E676;color:#063729;font-size:10px;font-weight:800;border-radius:5px;padding:1px 6px;margin-left:8px;text-transform:uppercase}
 @media(max-width:520px){.ofi-valor{font-size:23px}.res-valor{font-size:20px}}
 </style>"""
 
@@ -2250,6 +2304,8 @@ def buscar_feed_resultados(dias):
                 continue  # só manchetes de indicador com número divulgado
             vistos.add(chave)
             rotulo, pais, impacto = indicador
+            if rotulo == "Fed / Juros EUA" and re.search(r"bitcoin|\bbtc\b|cripto|crypto|ethereum", titulo.lower()):
+                continue  # notícia de cripto que só cita o Fed
             itens.append({"titulo": titulo, "link": entrada.get("link", ""), "fonte": fonte, "data": dt,
                           "valor": valor, "indicador": rotulo, "pais": pais, "impacto": impacto,
                           "positivo": direcao_manchete(titulo, valor)})
@@ -2275,8 +2331,104 @@ def html_cartao_resultado(item):
     )
 
 
+def um_por_indicador(itens):
+    """Mantém só o resultado mais recente de cada indicador (a lista já vem do mais novo ao mais antigo)."""
+    vistos, unicos = set(), []
+    for item in itens:
+        if item["indicador"] not in vistos:
+            vistos.add(item["indicador"])
+            unicos.append(item)
+    return unicos
+
+
+def html_lista_resultados(itens):
+    """Todos os cartões num único bloco HTML, sem linhas em branco, para nenhum cartão quebrar."""
+    conteudo = "".join(html_cartao_resultado(i) for i in itens)
+    return re.sub(r"\s*\n\s*", " ", f'<div class="res-lista">{conteudo}</div>')
+
+
+DIAS_SEMANA = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+
+
+def agenda_da_semana():
+    """Agenda do Forex Factory (faireconomy.media); guarda a última lista boa na sessão como reserva."""
+    try:
+        eventos = buscar_eventos_forexfactory()
+        if eventos:
+            st.session_state["cal_agenda_reserva"] = eventos
+            return eventos, None
+        erro = "o feed voltou vazio"
+    except Exception as falha:
+        erro = str(falha)[:120]
+    return st.session_state.get("cal_agenda_reserva", []), erro
+
+
+def html_cartao_agenda(evento):
+    hoje = datetime.now(FUSO_SAO_PAULO).date()
+    dia = "Hoje" if evento["data"] == hoje else f'{DIAS_SEMANA[evento["data"].weekday()]} {evento["data"].strftime("%d/%m")}'
+    atual = str(evento.get("atual") or "—")
+    bloco_atual = f'<span>Atual <b style="color:#00E676">{html.escape(atual)}</b></span>' if atual != "—" else ""
+    cartao = (
+        '<div class="ag-card"><div class="ag-topo">'
+        f'<span class="res-hora">{html.escape(evento["horario"])}</span>'
+        f'<span class="ag-dia">{html.escape(dia)}</span>'
+        f'<span class="ag-moeda">{html.escape(str(evento.get("moeda", "—")))}</span>'
+        f'{icone_touros(evento.get("impacto", "Baixo"))}</div>'
+        f'<div class="ag-nome">{html.escape(str(evento.get("nome", "Evento econômico")))}</div>'
+        f'<div class="ag-valores">{bloco_atual}'
+        f'<span>Projeção <b>{html.escape(str(evento.get("projecao") or "—"))}</b></span>'
+        f'<span>Anterior <b>{html.escape(str(evento.get("anterior") or "—"))}</b></span></div></div>'
+    )
+    return cartao.replace("\n", " ")
+
+
+def renderizar_agenda_semana():
+    titulo_secao("Agenda Econômica da Semana")
+    eventos, erro = agenda_da_semana()
+    if erro and not eventos:
+        st.warning("Não foi possível carregar a agenda do Forex Factory (faireconomy.media) agora. "
+                   f"O site pode limitar acessos vindos de servidores; tente 🔄 Atualizar Resultados em alguns minutos. Detalhe: {erro}")
+        return
+    if erro:
+        st.caption("⚠️ Feed indisponível neste momento: mostrando a última agenda carregada nesta sessão.")
+    c1, c2, c3 = st.columns(3)
+    periodo = c1.selectbox("Quando", ["Hoje", "Amanhã", "Esta Semana"], key="cal_agenda_periodo")
+    moedas = ["Todas"] + sorted({e["moeda"] for e in eventos})
+    moeda = c2.selectbox("Moeda", moedas, index=moedas.index("USD") if "USD" in moedas else 0, key="cal_agenda_moeda")
+    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)", "Médio e Alto"], key="cal_agenda_impacto")
+    hoje = datetime.now(FUSO_SAO_PAULO).date()
+    if periodo == "Hoje":
+        eventos = [e for e in eventos if e["data"] == hoje]
+    elif periodo == "Amanhã":
+        eventos = [e for e in eventos if e["data"] == hoje + timedelta(days=1)]
+    if moeda != "Todas":
+        eventos = [e for e in eventos if e["moeda"] == moeda]
+    if impacto_filtro.startswith("Alto"):
+        eventos = [e for e in eventos if e["impacto"] == "Alto"]
+    elif impacto_filtro.startswith("Médio"):
+        eventos = [e for e in eventos if e["impacto"] in ("Alto", "Médio")]
+    eventos = sorted(eventos, key=lambda e: (e["data"], e["horario"]))
+    if not eventos:
+        st.info("Nenhum evento na agenda para esse filtro. Tente 'Esta Semana' ou outra moeda.")
+        return
+    for i, evento in enumerate(eventos[:60]):
+        st.markdown(html_cartao_agenda(evento), unsafe_allow_html=True)
+        with st.expander("Ver explicação do indicador e impacto no mercado"):
+            explic = explicacao_do_evento(evento["nome"])
+            status = comparar_resultado(evento)
+            st.markdown(html_explicacao(explic, status).replace("\n", " "), unsafe_allow_html=True)
+            proj, ant = valor_numerico(evento.get("projecao")), valor_numerico(evento.get("anterior"))
+            if proj is not None and ant is not None and abs(proj - ant) > 1e-9:
+                direcao = "acima" if proj > ant else "abaixo"
+                st.caption(f"O mercado espera {evento['projecao']}, {direcao} do resultado anterior ({evento['anterior']}). "
+                           "O que move os preços é a surpresa: o número divulgado contra a projeção.")
+    st.caption(f"{min(len(eventos), 60)} evento(s) · fonte: Forex Factory (faireconomy.media) · horários de Brasília · "
+               "touros vermelhos = impacto esperado no mercado.")
+
+
 def limpar_cache_calendario():
-    for funcao in (buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred, buscar_feed_resultados):
+    for funcao in (buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred, buscar_feed_resultados,
+                   buscar_eventos_forexfactory):
         funcao.clear()
 
 
@@ -2303,7 +2455,7 @@ def aba_calendario():
             itens = buscar_feed_resultados(dias)
     except Exception as erro:
         st.warning(f"Não foi possível buscar as manchetes agora. Toque em 🔄 Atualizar Resultados em instantes. Detalhe: {erro}")
-        return
+        itens = []
     if periodo == "Hoje":
         hoje = datetime.now(FUSO_SAO_PAULO).date()
         itens = [i for i in itens if i["data"].date() == hoje]
@@ -2311,12 +2463,14 @@ def aba_calendario():
         itens = [i for i in itens if i["pais"] == ("BR" if pais == "Brasil" else "US")]
     if impacto_filtro.startswith("Alto"):
         itens = [i for i in itens if i["impacto"] == "Alto"]
+    itens = um_por_indicador(itens)
     if not itens:
         st.info("Nenhuma divulgação com número encontrada nas manchetes para esse filtro. Tente 'Últimos 3 dias'.")
-        return
-    st.markdown("".join(html_cartao_resultado(i) for i in itens[:40]), unsafe_allow_html=True)
-    st.caption(f"{min(len(itens), 40)} divulgação(ões) exibida(s). O número vem do título da notícia — abra a matéria para conferir "
-               "se é o dado principal (ex.: IPCA mensal × 12 meses). Atualização automática a cada 5 minutos.")
+    else:
+        st.markdown(html_lista_resultados(itens), unsafe_allow_html=True)
+        st.caption(f"{len(itens)} indicador(es) · só o resultado mais recente de cada um. O número vem do título da notícia — abra a matéria "
+                   "para conferir se é o dado principal (ex.: IPCA mensal × 12 meses). Atualização automática a cada 5 minutos.")
+    renderizar_agenda_semana()
 
 
 def main():
