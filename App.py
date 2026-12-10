@@ -13,6 +13,15 @@ import yfinance as yf
 
 st.set_page_config(page_title="Análise Fundamentalista B3", page_icon="📈", layout="wide")
 
+def titulo_secao(texto):
+	"""Título de seção discreto e moderno (17px, branco, negrito)."""
+	st.markdown(
+		f"<div style='font-size:17px;font-weight:700;color:#FFFFFF;"
+		f"margin:18px 0 8px 0;letter-spacing:0.2px;line-height:1.3'>{html.escape(str(texto))}</div>",
+		unsafe_allow_html=True,
+	)
+
+
 ESTILO_VERDE = "background-color: rgba(0, 230, 118, 0.16); color: #4ADE80; font-weight: bold"
 
 CSS_CABECALHO = """
@@ -231,7 +240,7 @@ def barra_lateral():
 	if "tickers" not in st.session_state:
 		st.session_state.tickers = TICKERS_PADRAO.copy()
 	with st.sidebar:
-		st.header("Carteira analisada")
+		titulo_secao("Carteira analisada")
 		with st.form("novo_ticker", clear_on_submit=True):
 			entrada = st.text_input("Adicionar tickers", placeholder="Ex.: ITSA4, BBSE3")
 			enviado = st.form_submit_button("Adicionar")
@@ -382,7 +391,7 @@ def aba_raiox(resultados):
 		st.plotly_chart(figura, width="stretch")
 	except Exception:
 		st.warning("Não foi possível carregar o histórico agora.")
-	st.subheader("Pontuação por indicador")
+	titulo_secao("Pontuação por indicador")
 	st.dataframe(pd.DataFrame(r["detalhes"]), hide_index=True, width="stretch")
 
 
@@ -559,7 +568,7 @@ def aba_daytrade(tickers):
 	else:
 		st.warning("Sem dados intradiários no momento.")
 
-	st.subheader("Calculadora de posição (compra)")
+	titulo_secao("Calculadora de posição (compra)")
 	c1, c2 = st.columns(2)
 	capital = c1.number_input("Capital Total (R$)", min_value=0.0, value=10000.0, step=500.0)
 	risco = c2.number_input("Risco Máximo (R$)", min_value=0.0, value=100.0, step=10.0)
@@ -927,7 +936,7 @@ def inicializar_carteira():
 
 def aba_minha_carteira(resultados):
 	inicializar_carteira()
-	st.subheader("Adicionar posição")
+	titulo_secao("Adicionar posição")
 	if not resultados:
 		st.info("Carregue as ações para habilitar a inclusão de posições.")
 		return
@@ -953,7 +962,7 @@ def aba_minha_carteira(resultados):
 		st.success("Posição adicionada à carteira.")
 
 	st.divider()
-	st.subheader("Importar ou exportar carteira")
+	titulo_secao("Importar ou exportar carteira")
 	c1, c2 = st.columns(2)
 	with c1:
 		arquivo = st.file_uploader("Carregar carteira em CSV", type=["csv"], key="upload_carteira_csv")
@@ -985,7 +994,7 @@ def aba_minha_carteira(resultados):
 		st.info("Sua carteira ainda está vazia. Adicione uma posição ou importe um CSV.")
 		return
 	st.divider()
-	st.subheader("Minhas posições")
+	titulo_secao("Minhas posições")
 	linhas, patrimonio, custo, dividendos_estimados = [], 0.0, 0.0, 0.0
 	for posicao in st.session_state.minha_carteira:
 		t = posicao["ticker"]
@@ -1034,7 +1043,7 @@ def aba_minha_carteira(resultados):
 
 
 def aba_simulador_renda_passiva():
-	st.subheader("Simulador de juros compostos")
+	titulo_secao("Simulador de juros compostos")
 	c1, c2 = st.columns(2)
 	aporte_inicial = c1.number_input("Aporte Inicial (R$)", min_value=0.0, value=10000.0, step=1000.0)
 	aporte_mensal = c2.number_input("Aporte Mensal (R$)", min_value=0.0, value=500.0, step=100.0)
@@ -1172,7 +1181,7 @@ def simular_renda_fixa(valor_inicial, aporte_mensal, meses, selic, ipca,
 
 
 def aba_renda_fixa():
-    st.subheader("Simulador e comparador de renda fixa")
+    titulo_secao("Simulador e comparador de renda fixa")
     st.caption("Compare cenários estimados com aportes mensais, tributação por lote e custos de custódia do Tesouro.")
     taxas = buscar_taxas_bcb()
     if taxas["avisos"]:
@@ -1192,7 +1201,7 @@ def aba_renda_fixa():
             buscar_taxas_bcb.clear()
             st.rerun()
 
-    st.markdown("#### Parâmetros do investimento")
+    titulo_secao("Parâmetros do investimento")
     c1, c2, c3 = st.columns(3)
     inicial = c1.number_input("Valor inicial (R$)", min_value=0.0, value=10000.0, step=500.0, key="rf_inicial")
     aporte = c2.number_input("Aporte mensal (R$)", min_value=0.0, value=500.0, step=50.0, key="rf_aporte")
@@ -1206,7 +1215,7 @@ def aba_renda_fixa():
         float(selic), float(ipca), float(cdb_pct), float(lci_pct), float(ipca_real))
     melhor = max(resultados, key=lambda nome: resultados[nome]["saldo"])
     total_aportado = float(inicial) + float(aporte) * int(prazo)
-    st.markdown("#### Resultado da comparação")
+    titulo_secao("Resultado da comparação")
     m1, m2, m3 = st.columns(3)
     m1.metric("Total investido", brl(total_aportado))
     m2.metric("Maior saldo líquido", brl(resultados[melhor]["saldo"]))
@@ -1709,7 +1718,7 @@ def renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto
 
 
 def aba_calendario():
-    st.subheader("Calendário Econômico")
+    titulo_secao("Calendário Econômico")
     st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Toque em um evento para ver detalhes, impacto e notícias.")
     css = """<style>
 .cal-card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#111827;border:1px solid #263244;border-radius:10px;padding:11px 14px;margin:10px 0 4px;color:#E5E7EB}
@@ -1795,7 +1804,7 @@ def aba_calendario():
             if "," in rotulo:
                 nome_dia, data_txt = rotulo.split(",", 1)
                 rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
-            st.markdown(f"#### {rotulo}")
+            titulo_secao(rotulo)
         renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto)
     st.caption(f"{len(eventos)} evento(s) exibido(s). Valor atual em verde: favorável à moeda do país · em vermelho: desfavorável. Valores dependem da disponibilidade no feed.")
 
