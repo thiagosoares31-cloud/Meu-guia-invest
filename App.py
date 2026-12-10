@@ -1405,10 +1405,45 @@ def converter_horario_evento(valor):
         return None
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def buscar_eventos_economicos_semana():
-    """Busca o calendário público Forex Factory; mantém a tela funcional sem rede."""
-    req = Request(URL_CALENDARIO_FF, headers={"User-Agent": "Mozilla/5.0 (compatible; CalendarioEconomico/1.0)", "Accept": "application/json, application/xml"})
+URL_CALENDARIO_MYFXBOOK = "https://www.myfxbook.com/rss/forex-economic-calendar-events"
+UA_NAVEGADOR = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+PAISES_MOEDAS_MYFXBOOK = {
+    "United States": "USD", "Euro Area": "EUR", "Eurozone": "EUR", "European Union": "EUR",
+    "Germany": "EUR", "France": "EUR", "Italy": "EUR", "Spain": "EUR", "Brazil": "BRL",
+    "United Kingdom": "GBP", "Japan": "JPY", "China": "CNY", "Canada": "CAD",
+    "Australia": "AUD", "Switzerland": "CHF", "New Zealand": "NZD",
+}
+
+
+def _texto_limpo(valor):
+    texto = html.unescape(re.sub(r"<[^>]+>", " ", str(valor or "")))
+    texto = re.sub(r"\s+", " ", texto).strip()
+    return texto if texto and texto not in ("-", "--", "N/A") else ""
+
+
+def converter_evento_ff(item):
+    """Converte um item do feed Forex Factory para o formato interno do calendário."""
+    horario = converter_horario_evento(item.get("date") or item.get("datetime"))
+    if horario is None:
+        return None
+    pais = str(item.get("country") or item.get("currency") or "").upper()
+    moeda = {"UNITED STATES": "USD", "US": "USD", "USA": "USD", "EU": "EUR", "EUROZONE": "EUR", "BRAZIL": "BRL", "BR": "BRL"}.get(pais, pais[:3])
+    impacto_raw = str(item.get("impact") or "").lower()
+    impacto = "Alto" if "high" in impacto_raw else ("Médio" if "medium" in impacto_raw else "Baixo")
+    return {
+        "data": horario.date(), "horario": horario.strftime("%H:%M"), "moeda": moeda,
+        "pais": pais, "nome": traduzir_evento(item.get("title") or item.get("name")),
+        "impacto": impacto, "atual": item.get("actual") or "—",
+        "projecao": item.get("forecast") or "—", "anterior": item.get("previous") or "—",
+        "origem": "Forex Factory",
+    }
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def buscar_eventos_forexfactory():
+    """Feed público do Forex Factory (usado como reserva)."""
+    req = Request(URL_CALENDARIO_FF, headers={"User-Agent": UA_NAVEGADOR, "Accept": "application/json, application/xml"})
     with urlopen(req, timeout=12) as resposta:
         conteudo = resposta.read().decode("utf-8", errors="replace")
     try:
@@ -1416,7 +1451,6 @@ def buscar_eventos_economicos_semana():
         if isinstance(bruto, dict):
             bruto = bruto.get("events", bruto.get("data", []))
     except json.JSONDecodeError:
-        # Compatibilidade caso o provedor responda XML em vez de JSON.
         raiz = ET.fromstring(conteudo)
         bruto = []
         for item in raiz.findall(".//event"):
@@ -1428,23 +1462,106 @@ def buscar_eventos_economicos_semana():
             })
     eventos = []
     for item in bruto or []:
-        if not isinstance(item, dict):
+        if isinstance(item, dict):
+            evento = converter_evento_ff(item)
+            if evento:
+                eventos.append(evento)
+    return eventos
+
+
+def _valores_descricao_myfxbook(descricao):
+    """Lê a tabela HTML da descrição (Impact / Previous / Consensus / Actual)."""
+    cabecalhos = [_texto_limpo(c).lower() for c in re.findall(r"<th[^>]*>(.*?)</th>", descricao, re.S | re.I)]
+    celulas = [_texto_limpo(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", descricao, re.S | re.I)]
+    if not cabecalhos and celulas and len(celulas) % 2 == 0:
+        # Tabela sem <th>: primeira metade são os títulos, segunda metade os valores.
+        metade = len(celulas) // 2
+        cabecalhos, celulas = [c.lower() for c in celulas[:metade]], celulas[metade:]
+    valores = {}
+    for titulo, valor in zip(cabecalhos, celulas[-len(cabecalhos):] if cabecalhos else []):
+        if "time left" in titulo:
+            valores["falta"] = valor
+        elif "impact" in titulo:
+            valores["impacto"] = valor
+        elif "previous" in titulo:
+            valores["anterior"] = valor
+        elif "consensus" in titulo or "forecast" in titulo:
+            valores["projecao"] = valor
+        elif "actual" in titulo:
+            valores["atual"] = valor
+    if "impacto" not in valores:
+        texto = _texto_limpo(descricao).lower()
+        valores["impacto"] = "high" if "high" in texto else ("medium" if "medium" in texto else "low")
+    return valores
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def buscar_eventos_myfxbook():
+    """Calendário público do Myfxbook (RSS): o campo Actual é preenchido logo após a divulgação."""
+    req = Request(URL_CALENDARIO_MYFXBOOK, headers={
+        "User-Agent": UA_NAVEGADOR, "Accept": "application/rss+xml, application/xml, text/xml, */*",
+        "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8", "Referer": "https://www.myfxbook.com/forex-economic-calendar",
+    })
+    with urlopen(req, timeout=12) as resposta:
+        conteudo = resposta.read()
+    feed = feedparser.parse(conteudo)
+    agora = datetime.now(timezone.utc)
+    eventos = []
+    for entrada in feed.entries:
+        titulo = _texto_limpo(entrada.get("title", ""))
+        pais_en = next((p for p in sorted(PAISES_MOEDAS_MYFXBOOK, key=len, reverse=True) if titulo.startswith(p + " ")), None)
+        if not pais_en:
+            continue  # ignora países fora das moedas acompanhadas (feriados locais etc.)
+        valores = _valores_descricao_myfxbook(entrada.get("description", "") or entrada.get("summary", ""))
+        segundos = re.search(r"(-?\d+)\s*seconds?", valores.get("falta", ""), re.I)
+        publicado = entrada.get("published_parsed") or entrada.get("updated_parsed")
+        if segundos:
+            # "Time left" = segundos até o evento (negativo = já divulgado): horário exato do evento.
+            horario_utc = agora + timedelta(seconds=int(segundos.group(1)))
+        elif publicado:
+            horario_utc = datetime(*publicado[:6], tzinfo=timezone.utc)
+        else:
             continue
-        horario = converter_horario_evento(item.get("date") or item.get("datetime"))
-        if horario is None:
-            continue
-        pais = str(item.get("country") or item.get("currency") or "").upper()
-        moeda = {"UNITED STATES": "USD", "US": "USD", "USA": "USD", "EU": "EUR", "EUROZONE": "EUR", "BRAZIL": "BRL", "BR": "BRL"}.get(pais, pais[:3])
-        impacto_raw = str(item.get("impact") or "").lower()
+        horario = horario_utc.astimezone(FUSO_BRASILIA)
+        # Arredonda para o minuto mais próximo (o feed é gerado alguns segundos antes).
+        horario = (horario + timedelta(seconds=30)).replace(second=0, microsecond=0)
+        impacto_raw = valores.get("impacto", "").lower()
         impacto = "Alto" if "high" in impacto_raw else ("Médio" if "medium" in impacto_raw else "Baixo")
         eventos.append({
-            "data": horario.date(), "horario": horario.strftime("%H:%M"), "moeda": moeda,
-            "pais": pais, "nome": traduzir_evento(item.get("title") or item.get("name")),
-            "impacto": impacto, "atual": item.get("actual") or "—",
-            "projecao": item.get("forecast") or "—", "anterior": item.get("previous") or "—",
-            "origem": "Forex Factory",
+            "data": horario.date(), "horario": horario.strftime("%H:%M"),
+            "moeda": PAISES_MOEDAS_MYFXBOOK[pais_en], "pais": pais_en.upper(),
+            "nome": traduzir_evento(titulo[len(pais_en):].strip()), "impacto": impacto,
+            "atual": valores.get("atual") or "—", "projecao": valores.get("projecao") or "—",
+            "anterior": valores.get("anterior") or "—", "origem": "Myfxbook",
         })
+    if not eventos:
+        raise ValueError("feed do Myfxbook vazio ou em formato inesperado")
     return eventos
+
+
+def buscar_eventos_economicos_semana():
+    """Myfxbook como fonte principal; Forex Factory completa a semana e serve de reserva automática.
+    Retorna (eventos, texto_da_fonte)."""
+    erro_myfx = None
+    try:
+        principais = buscar_eventos_myfxbook()
+    except Exception as erro:
+        principais, erro_myfx = [], erro
+    try:
+        reserva = buscar_eventos_forexfactory()
+    except Exception:
+        reserva = []
+    if not principais and not reserva:
+        raise RuntimeError(f"Myfxbook e Forex Factory indisponíveis ({erro_myfx})")
+    if not principais:
+        return reserva, "Forex Factory (reserva automática: Myfxbook indisponível agora)"
+    ocupados = {(e["data"], e["horario"], e["moeda"]) for e in principais}
+    # Usa o Forex Factory só para horários que o Myfxbook não trouxe (mantém a semana completa).
+    complemento = [e for e in reserva if (e["data"], e["horario"], e["moeda"]) not in ocupados]
+    texto = "Myfxbook (resultados reais logo após a divulgação)"
+    if complemento:
+        texto += " + Forex Factory para os demais eventos da semana"
+    return principais + complemento, texto
 
 
 def adicionar_eventos_brl():
@@ -1824,72 +1941,144 @@ def renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto
             st.caption("Muitos eventos na lista: toque no botão para buscar as notícias deste evento.")
 
 
-@st.cache_data(ttl=21600, show_spinner=False)
+def _baixar_texto(url, timeout=10):
+    req = Request(url, headers={"User-Agent": UA_NAVEGADOR, "Accept": "application/json, text/csv, */*"})
+    with urlopen(req, timeout=timeout) as resposta:
+        return resposta.read().decode("utf-8", errors="replace")
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
 def buscar_dados_oficiais_bcb():
-    """Últimos dados oficiais do Banco Central (API SGS gratuita, sem chave).
-    432 = Meta Selic (% a.a.) · 13522 = IPCA acumulado 12 meses (%) · 4389 = CDI anualizado base 252 (% a.a.).
-    """
-    series = {"selic": "432", "ipca": "13522", "cdi": "4389"}
+    """Últimos valores divulgados no SGS do Banco Central (gratuito, sem chave).
+    432 = Meta Selic · 433 = IPCA mensal · 13522 = IPCA 12 meses · 189 = IGP-M mensal."""
+    series = {"selic": "432", "ipca_mes": "433", "ipca_12m": "13522", "igpm": "189"}
     saida = {}
     for chave, codigo in series.items():
         url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/1?formato=json"
         try:
-            req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; AnaliseB3/1.0)"})
-            with urlopen(req, timeout=8) as resposta:
-                dados = json.loads(resposta.read().decode("utf-8"))
+            dados = json.loads(_baixar_texto(url))
             valor = float(str(dados[-1]["valor"]).replace(",", "."))
-            if not (-50 < valor < 100):
-                raise ValueError("valor fora do intervalo esperado")
             saida[chave] = {"valor": valor, "data": str(dados[-1].get("data", "")), "ok": True}
         except Exception:
             saida[chave] = {"valor": None, "data": "", "ok": False}
-    if not saida["cdi"]["ok"] and saida["selic"]["ok"]:
-        saida["cdi"] = {"valor": max(0.0, saida["selic"]["valor"] - 0.10),
-                        "data": saida["selic"]["data"], "ok": False, "estimado": True}
     return saida
 
 
-def painel_dados_oficiais_bcb():
-    dados = buscar_dados_oficiais_bcb()
-    itens = [
-        ("Meta Selic", dados["selic"], "% a.a.", "Copom · SGS 432"),
-        ("IPCA 12 meses", dados["ipca"], "%", "IBGE · SGS 13522"),
-        ("CDI", dados["cdi"], "% a.a.", "Anualizado · SGS 4389"),
-    ]
-    css = """<style>
-.bcb-painel{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px}
-.bcb-card{flex:1 1 160px;background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:10px;padding:12px 14px}
-.bcb-rotulo{color:#00E676;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
-.bcb-valor{color:#FFFFFF;font-size:24px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
-.bcb-valor small{font-size:13px;color:#94A3B8;font-weight:600;margin-left:4px}
-.bcb-info{color:#94A3B8;font-size:12px;margin-top:3px}
-</style>"""
-    partes = [css, '<div class="bcb-painel">']
+def _serie_fred(codigo, dias):
+    """Lê o CSV público do FRED (St. Louis Fed) sem chave. Retorna lista [(data, valor)]."""
+    inicio = (date.today() - timedelta(days=dias)).isoformat()
+    texto = _baixar_texto(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={codigo}&cosd={inicio}", timeout=12)
+    pontos = []
+    for linha in texto.strip().splitlines()[1:]:
+        partes = linha.split(",")
+        if len(partes) < 2:
+            continue
+        try:
+            pontos.append((partes[0].strip(), float(partes[1])))
+        except ValueError:
+            continue  # o FRED usa "." para dias sem valor
+    if not pontos:
+        raise ValueError(f"série {codigo} sem dados")
+    return pontos
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def buscar_dados_oficiais_fred():
+    """Juros do Fed (DFF), CPI anual (CPIAUCSL) e Desemprego (UNRATE) direto do FRED."""
+    saida = {}
+    try:
+        data, valor = _serie_fred("DFF", 20)[-1]
+        saida["fed"] = {"valor": valor, "data": data, "ok": True}
+    except Exception:
+        saida["fed"] = {"valor": None, "data": "", "ok": False}
+    try:
+        pontos = _serie_fred("CPIAUCSL", 500)
+        data, ultimo = pontos[-1]
+        ano, mes = int(data[:4]), int(data[5:7])
+        alvo = f"{ano - 1:04d}-{mes:02d}"
+        base = next(v for d, v in pontos if d.startswith(alvo))
+        saida["cpi"] = {"valor": (ultimo / base - 1) * 100, "data": data, "ok": True}
+    except Exception:
+        saida["cpi"] = {"valor": None, "data": "", "ok": False}
+    try:
+        data, valor = _serie_fred("UNRATE", 120)[-1]
+        saida["desemprego"] = {"valor": valor, "data": data, "ok": True}
+    except Exception:
+        saida["desemprego"] = {"valor": None, "data": "", "ok": False}
+    return saida
+
+
+def _data_ref(texto):
+    """Converte AAAA-MM-DD (FRED) para DD/MM/AAAA; o BCB já vem em DD/MM/AAAA."""
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", texto or ""):
+        a, m, d = texto.split("-")
+        return f"{d}/{m}/{a}"
+    return texto
+
+
+def _cartoes_oficiais(itens):
+    partes = ['<div class="ofi-painel">']
     for rotulo, item, unidade, fonte in itens:
-        valor = num_br(item["valor"]) if item["valor"] is not None else "N/D"
-        unidade_txt = unidade if item["valor"] is not None else ""
-        if item.get("estimado"):
-            info = "Estimado: Selic − 0,10 p.p. (API do CDI indisponível)"
-        elif item["ok"]:
-            info = f"{fonte} · ref. {item['data']}"
+        if item["valor"] is not None:
+            valor, unid = num_br(item["valor"]), unidade
+            info = f"{fonte} · ref. {_data_ref(item['data'])}"
         else:
-            info = "API do Banco Central indisponível no momento"
+            valor, unid, info = "N/D", "", f"{fonte} · fonte indisponível agora"
         partes.append(
-            f'<div class="bcb-card"><div class="bcb-rotulo">{html.escape(rotulo)}</div>'
-            f'<div class="bcb-valor">{valor}<small>{unidade_txt}</small></div>'
-            f'<div class="bcb-info">{html.escape(info)}</div></div>'
+            f'<div class="ofi-card"><div class="ofi-rotulo">{html.escape(rotulo)}</div>'
+            f'<div class="ofi-valor">{valor}<small>{unid}</small></div>'
+            f'<div class="ofi-info">{html.escape(info)}</div></div>'
         )
     partes.append("</div>")
-    titulo_secao("Últimos Dados Oficiais do Brasil")
-    st.markdown("".join(partes), unsafe_allow_html=True)
-    st.caption("Fonte: Banco Central do Brasil (API SGS, gratuita). Atualização automática a cada 6 horas.")
+    return "".join(partes)
+
+
+def painel_dados_oficiais():
+    css = """<style>
+.ofi-pais{color:#94A3B8;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;margin:8px 0 6px}
+.ofi-painel{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 12px}
+.ofi-card{background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:10px;padding:12px 14px}
+.ofi-rotulo{color:#00E676;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+.ofi-valor{color:#FFFFFF;font-size:24px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+.ofi-valor small{font-size:13px;color:#94A3B8;font-weight:600;margin-left:4px}
+.ofi-info{color:#94A3B8;font-size:12px;margin-top:3px}
+</style>"""
+    titulo_secao("Painel Oficial em Tempo Real")
+    with st.spinner("Buscando dados oficiais..."):
+        br = buscar_dados_oficiais_bcb()
+        eua = buscar_dados_oficiais_fred()
+    brasil = _cartoes_oficiais([
+        ("Meta Selic", br["selic"], "% a.a.", "BCB · SGS 432"),
+        ("IPCA mensal", br["ipca_mes"], "%", "BCB · SGS 433"),
+        ("IPCA 12 meses", br["ipca_12m"], "%", "BCB · SGS 13522"),
+        ("IGP-M mensal", br["igpm"], "%", "BCB · SGS 189"),
+    ])
+    estados_unidos = _cartoes_oficiais([
+        ("Juros do Fed", eua["fed"], "% a.a.", "FRED · DFF"),
+        ("Inflação CPI anual", eua["cpi"], "%", "FRED · CPIAUCSL"),
+        ("Desemprego", eua["desemprego"], "%", "FRED · UNRATE"),
+    ])
+    st.markdown(css + '<div class="ofi-pais">🇧🇷 Brasil · Banco Central</div>' + brasil
+                + '<div class="ofi-pais">🇺🇸 EUA · Federal Reserve (FRED)</div>' + estados_unidos,
+                unsafe_allow_html=True)
+    st.caption("Últimos valores oficiais já divulgados. Juros do Fed = taxa efetiva diária (DFF); CPI = variação em 12 meses calculada a partir do índice CPIAUCSL. Atualização automática a cada 30 minutos.")
+
+
+def limpar_cache_calendario():
+    for funcao in (buscar_eventos_myfxbook, buscar_eventos_forexfactory,
+                   buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred):
+        funcao.clear()
+    st.session_state.pop("cal_noticias_cache", None)
 
 
 def aba_calendario():
+    if st.button("🔄 Atualizar Resultados", key="cal_atualizar"):
+        limpar_cache_calendario()
+        st.rerun()
     try:
-        painel_dados_oficiais_bcb()
+        painel_dados_oficiais()
     except Exception:
-        st.warning("Não foi possível carregar os dados oficiais do Banco Central agora.")
+        st.warning("Não foi possível carregar o painel oficial (Banco Central / FRED) agora.")
     titulo_secao("Calendário Econômico")
     st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Toque em um evento para ver detalhes, impacto e notícias.")
     css = """<style>
@@ -1933,11 +2122,11 @@ def aba_calendario():
     impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)"], key="cal_impacto")
     adicionar_eventos_brl()
     try:
-        eventos = buscar_eventos_economicos_semana()
-        st.caption("Fonte de eventos internacionais: feed público do Forex Factory · Notícias: Google News.")
+        eventos, fonte_eventos = buscar_eventos_economicos_semana()
+        st.caption(f"Fonte dos eventos: {fonte_eventos} · Notícias: Google News · Atualização automática a cada 5 minutos.")
     except Exception as erro:
         eventos = []
-        st.warning(f"Não foi possível atualizar o feed Forex Factory agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
+        st.warning(f"Não foi possível atualizar os feeds do calendário agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
     eventos = list(eventos) + st.session_state.get("cal_eventos_brl", [])
     hoje = datetime.now(FUSO_BRASILIA).date()
     if periodo == "Hoje":
