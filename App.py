@@ -659,7 +659,7 @@ def aba_raiox(resultados):
 		format_func=lambda t: f"{t.replace('.SA', '')} - {resultados[t]['nome']}",
 	)
 	r = resultados[escolhido]
-	 	nota_val = r["nota"]
+	nota_val = r["nota"]
 	nota_txt = "Sem nota" if nota_val is None else f"{nota_val:.1f} / 10".replace(".", ",")
 	cor_nota = "#71717A" if nota_val is None else ("#00E676" if nota_val >= 7 else ("#FACC15" if nota_val >= 5 else "#EF4444"))
 	st.markdown(f"""
