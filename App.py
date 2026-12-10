@@ -1979,35 +1979,43 @@ def _sgs(codigo, url_extra):
 
 
 def _indicador_vazio():
-    return {"atual": None, "anterior": None, "data": "", "data_anterior": "", "ok": False}
+    return {"atual": None, "anterior": None, "data": "", "ok": False}
+
+
+def _indicador(atual, anterior, data):
+    return {"atual": atual, "anterior": anterior, "data": data, "ok": True}
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def buscar_dados_oficiais_bcb():
-    """API aberta SGS do Banco Central (sem chave): valor atual, anterior e data de referência.
-    432 = Meta Selic · 433 = IPCA mensal · 13522 = IPCA 12 meses · 189 = IGP-M mensal."""
+    """API aberta SGS do Banco Central (sem chave), com valor atual, anterior e data de referência.
+    432 = Meta Selic · 433 = IPCA mensal · 13522 = IPCA 12 meses · 189 = IGP-M mensal ·
+    24364 = IBC-Br dessazonalizado (mostrado como variação mensal %)."""
     saida = {}
-    # Meta Selic é diária e só muda nas reuniões do Copom: o "anterior" é a meta antes da última mudança.
+    # Meta Selic é diária e só muda no Copom: "anterior" = meta antes da última decisão.
     try:
         inicio = (date.today() - timedelta(days=1500)).strftime("%d/%m/%Y")
         pontos = _sgs("432", f"?formato=json&dataInicial={inicio}")
         data_atual, atual = pontos[-1]
-        anterior, data_ant = None, ""
+        anterior = None
         for i in range(len(pontos) - 1, 0, -1):
             if pontos[i - 1][1] != atual:
-                anterior, data_ant = pontos[i - 1][1], pontos[i - 1][0]
-                data_atual = pontos[i][0]  # data em que a meta atual passou a valer
+                anterior, data_atual = pontos[i - 1][1], pontos[i][0]
                 break
-        saida["selic"] = {"atual": atual, "anterior": anterior, "data": data_atual, "data_anterior": data_ant, "ok": True}
+        saida["selic"] = _indicador(atual, anterior, data_atual)
     except Exception:
         saida["selic"] = _indicador_vazio()
     for chave, codigo in (("ipca_mes", "433"), ("ipca_12m", "13522"), ("igpm", "189")):
         try:
-            pontos = _sgs(codigo, "/ultimos/2?formato=json")
-            (data_ant, anterior), (data_atual, atual) = pontos[-2], pontos[-1]
-            saida[chave] = {"atual": atual, "anterior": anterior, "data": data_atual, "data_anterior": data_ant, "ok": True}
+            (_, anterior), (data_atual, atual) = _sgs(codigo, "/ultimos/2?formato=json")[-2:]
+            saida[chave] = _indicador(atual, anterior, data_atual)
         except Exception:
             saida[chave] = _indicador_vazio()
+    try:
+        (_, v0), (_, v1), (data_atual, v2) = _sgs("24364", "/ultimos/3?formato=json")[-3:]
+        saida["ibcbr"] = _indicador((v2 / v1 - 1) * 100, (v1 / v0 - 1) * 100, data_atual)
+    except Exception:
+        saida["ibcbr"] = _indicador_vazio()
     return saida
 
 
@@ -2031,21 +2039,30 @@ def _serie_fred(codigo, dias):
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def buscar_dados_oficiais_fred():
-    """Juros do Fed (DFF), Desemprego (UNRATE) e Payroll (PAYEMS) — duas últimas linhas do CSV."""
+    """FRED: Juros Fed (DFF), CPI anual (CPIAUCSL), Payroll (PAYEMS), Desemprego (UNRATE) e PIB (A191RL1Q225SBEA)."""
     saida = {}
-    for chave, codigo, dias in (("fed", "DFF", 30), ("desemprego", "UNRATE", 200)):
+    for chave, codigo, dias in (("fed", "DFF", 30), ("desemprego", "UNRATE", 200), ("pib", "A191RL1Q225SBEA", 400)):
         try:
-            (data_ant, anterior), (data_atual, atual) = _serie_fred(codigo, dias)[-2:]
-            saida[chave] = {"atual": atual, "anterior": anterior, "data": data_atual, "data_anterior": data_ant, "ok": True}
+            (_, anterior), (data_atual, atual) = _serie_fred(codigo, dias)[-2:]
+            saida[chave] = _indicador(atual, anterior, data_atual)
         except Exception:
             saida[chave] = _indicador_vazio()
     try:
-        # PAYEMS é o total de empregos (em milhares); o Payroll divulgado é a variação mensal.
-        pontos = _serie_fred("PAYEMS", 200)[-3:]
-        if len(pontos) < 3:
-            raise ValueError("PAYEMS com menos de 3 meses")
-        (d0, v0), (d1, v1), (d2, v2) = pontos
-        saida["payroll"] = {"atual": v2 - v1, "anterior": v1 - v0, "data": d2, "data_anterior": d1, "ok": True}
+        # CPI anual = índice do mês contra o mesmo mês do ano anterior (atual e do mês anterior).
+        pontos = dict(_serie_fred("CPIAUCSL", 520))
+        datas = sorted(pontos)
+
+        def anual(data_ref):
+            a, m = int(data_ref[:4]), data_ref[5:7]
+            return (pontos[data_ref] / pontos[f"{a - 1:04d}-{m}-01"] - 1) * 100
+
+        saida["cpi"] = _indicador(anual(datas[-1]), anual(datas[-2]), datas[-1])
+    except Exception:
+        saida["cpi"] = _indicador_vazio()
+    try:
+        # PAYEMS = total de empregos (milhares); o Payroll divulgado é a variação mensal.
+        (_, v0), (_, v1), (data_atual, v2) = _serie_fred("PAYEMS", 200)[-3:]
+        saida["payroll"] = _indicador(v2 - v1, v1 - v0, data_atual)
     except Exception:
         saida["payroll"] = _indicador_vazio()
     return saida
@@ -2061,9 +2078,11 @@ def _data_ref(texto):
 
 def _fmt_indicador(valor, unidade):
     if valor is None:
-        return "N/D"
+        return "—"
     if unidade == "mil vagas":
         return f"{'+' if valor > 0 else ''}{num_br(valor, 0)} mil"
+    if unidade == "% m/m":
+        return f"{'+' if valor > 0 else ''}{num_br(valor)}%"
     return num_br(valor) + unidade
 
 
@@ -2072,37 +2091,53 @@ def _cartoes_oficiais(itens):
     for rotulo, item, unidade, fonte in itens:
         if item["atual"] is not None:
             atual = _fmt_indicador(item["atual"], unidade)
-            anterior = _fmt_indicador(item["anterior"], unidade) if item["anterior"] is not None else "—"
-            info = f"{fonte} · atualizado em {_data_ref(item['data'])}"
+            anterior = _fmt_indicador(item["anterior"], unidade)
+            info = f"{fonte} · ref. {_data_ref(item['data'])}"
+            seta, cor_seta = "", "#94A3B8"
+            if item["anterior"] is not None and abs(item["atual"] - item["anterior"]) > 1e-9:
+                subiu = item["atual"] > item["anterior"]
+                seta = "▲" if subiu else "▼"
+                cor_seta = "#00E676" if subiu else "#FF5252"
             cor = "#FFFFFF"
-            if item["anterior"] is not None and item["atual"] != item["anterior"]:
-                seta = "▲" if item["atual"] > item["anterior"] else "▼"
-                anterior = f"{anterior} <span class='ofi-seta'>{seta}</span>"
         else:
-            atual, anterior, info, cor = "N/D", "—", f"{fonte} · fonte indisponível agora", "#94A3B8"
+            atual, anterior, info, seta, cor_seta, cor = "N/D", "—", f"{fonte} · indisponível agora", "", "#94A3B8", "#94A3B8"
         partes.append(
             f'<div class="ofi-card"><div class="ofi-rotulo">{html.escape(rotulo)}</div>'
-            f'<div class="ofi-valor" style="color:{cor}">{html.escape(atual)}</div>'
-            f'<div class="ofi-ant">Anterior: <b>{anterior}</b></div>'
+            f'<div class="ofi-valor" style="color:{cor}">{html.escape(atual)}'
+            f'<span class="ofi-seta" style="color:{cor_seta}">{seta}</span></div>'
+            f'<div class="ofi-ant">Anterior <b>{html.escape(anterior)}</b></div>'
             f'<div class="ofi-info">{html.escape(info)}</div></div>'
         )
     partes.append("</div>")
     return "".join(partes)
 
 
-def painel_dados_oficiais():
-    css = """<style>
-.ofi-pais{color:#94A3B8;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;margin:8px 0 6px}
-.ofi-painel{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 12px}
-.ofi-card{background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:10px;padding:12px 14px}
+CSS_CALENDARIO_NOVO = """<style>
+.ofi-pais{color:#94A3B8;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;margin:10px 0 6px}
+.ofi-painel{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:0 0 12px}
+.ofi-card{background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:12px;padding:14px 15px}
 .ofi-rotulo{color:#00E676;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
-.ofi-valor{font-size:24px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
-.ofi-ant{color:#CBD5E1;font-size:13px;margin-top:2px;font-variant-numeric:tabular-nums}
+.ofi-valor{font-size:28px;font-weight:800;margin-top:6px;line-height:1.1;font-variant-numeric:tabular-nums}
+.ofi-seta{font-size:14px;margin-left:6px;vertical-align:middle}
+.ofi-ant{color:#CBD5E1;font-size:13px;margin-top:4px;font-variant-numeric:tabular-nums}
 .ofi-ant b{color:#E2E8F0}
-.ofi-seta{color:#94A3B8;font-size:11px}
-.ofi-info{color:#64748B;font-size:11px;margin-top:4px}
+.ofi-info{color:#64748B;font-size:11px;margin-top:6px}
+.res-card{display:block;text-decoration:none!important;background:#111827;border:1px solid #263244;border-radius:12px;padding:12px 14px;margin:0 0 10px}
+.res-card:hover{border-color:#00E676}
+.res-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.res-hora{color:#F9FAFB;font-size:14px;font-weight:800;font-variant-numeric:tabular-nums}
+.res-ind{color:#93C5FD;font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}
+.cal-touros{display:inline-flex;gap:2px;align-items:center;line-height:0}
+.touro-svg{display:block}
+.res-valor{margin-left:auto;font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+.res-titulo{color:#E5E7EB;font-size:14px;line-height:1.45;margin-top:8px}
+.res-meta{color:#64748B;font-size:11.5px;margin-top:5px}
+@media(max-width:520px){.ofi-valor{font-size:23px}.res-valor{font-size:20px}}
 </style>"""
-    titulo_secao("Indicadores Macroeconômicos Oficiais")
+
+
+def painel_dados_oficiais():
+    titulo_secao("Indicadores Oficiais · Atual vs Anterior")
     with st.spinner("Buscando dados oficiais..."):
         br = buscar_dados_oficiais_bcb()
         eua = buscar_dados_oficiais_fred()
@@ -2111,133 +2146,177 @@ def painel_dados_oficiais():
         ("IPCA mensal", br["ipca_mes"], "%", "BCB · SGS 433"),
         ("IPCA 12 meses", br["ipca_12m"], "%", "BCB · SGS 13522"),
         ("IGP-M mensal", br["igpm"], "%", "BCB · SGS 189"),
+        ("IBC-Br (mês)", br["ibcbr"], "% m/m", "BCB · SGS 24364"),
     ])
     estados_unidos = _cartoes_oficiais([
         ("Juros do Fed", eua["fed"], "% a.a.", "FRED · DFF"),
-        ("Desemprego", eua["desemprego"], "%", "FRED · UNRATE"),
+        ("Inflação CPI anual", eua["cpi"], "%", "FRED · CPIAUCSL"),
         ("Payroll", eua["payroll"], "mil vagas", "FRED · PAYEMS"),
+        ("Desemprego", eua["desemprego"], "%", "FRED · UNRATE"),
+        ("PIB EUA (anualiz.)", eua["pib"], "%", "FRED · A191RL1Q225SBEA"),
     ])
-    st.markdown(css + '<div class="ofi-pais">🇧🇷 Brasil · Banco Central</div>' + brasil
+    st.markdown('<div class="ofi-pais">🇧🇷 Brasil · Banco Central (SGS)</div>' + brasil
                 + '<div class="ofi-pais">🇺🇸 EUA · Federal Reserve (FRED)</div>' + estados_unidos,
                 unsafe_allow_html=True)
-    st.caption("Valores oficiais já divulgados. Meta Selic: anterior = meta antes da última decisão do Copom, data = início da vigência. "
-               "Juros do Fed = taxa efetiva diária (DFF). Payroll = vagas criadas no mês (variação do PAYEMS). Atualização a cada 30 minutos.")
+    st.caption("Seta verde/vermelha = subiu/caiu em relação ao anterior. Selic: anterior = meta antes da última decisão do Copom. "
+               "IBC-Br = variação mensal do índice dessazonalizado. CPI = variação em 12 meses. Payroll = vagas criadas no mês. "
+               "PIB EUA = crescimento trimestral anualizado. Juros do Fed = taxa efetiva diária. Atualização a cada 30 minutos.")
+
+
+# ---------- Feed de resultados econômicos (Google News RSS) ----------
+INDICADORES_FEED = [
+    # (palavras-chave na manchete, rótulo, país, impacto)
+    (r"\bipca[- ]?15\b", "IPCA-15", "BR", "Alto"), (r"\bipca\b", "IPCA", "BR", "Alto"),
+    (r"\bselic\b|\bcopom\b", "Selic / Copom", "BR", "Alto"), (r"\bigp-?m\b", "IGP-M", "BR", "Médio"),
+    (r"\bibc-?br\b", "IBC-Br", "BR", "Médio"), (r"\bcaged\b", "Caged", "BR", "Médio"),
+    (r"\bpnad\b|desemprego.*ibge|ibge.*desemprego", "Desemprego (PNAD)", "BR", "Médio"),
+    (r"produção industrial.*(ibge|brasil)|(ibge|brasil).*produção industrial", "Produção Industrial", "BR", "Médio"),
+    (r"vendas no varejo.*(ibge|brasil)|(ibge|brasil).*vendas no varejo|varejo.*ibge", "Varejo", "BR", "Médio"),
+    (r"\bpib\b.*(brasil|ibge)|(brasil|ibge).*\bpib\b", "PIB Brasil", "BR", "Alto"),
+    (r"\bpayroll\b|criação de vagas.*eua|eua.*(criam|criaram|geram|geraram).*vagas", "Payroll", "US", "Alto"),
+    (r"\bcpi\b|inflação.*(eua|estados unidos|americana)|(eua|estados unidos).*inflação", "CPI / Inflação EUA", "US", "Alto"),
+    (r"\bpce\b", "PCE", "US", "Alto"), (r"\bppi\b|preços ao produtor.*eua", "PPI", "US", "Médio"),
+    (r"\bfed\b|fomc|federal reserve", "Fed / Juros EUA", "US", "Alto"),
+    (r"pib.*(eua|estados unidos|americano)|(eua|estados unidos).*pib", "PIB EUA", "US", "Alto"),
+    (r"seguro-desemprego|jobless claims", "Seguro-desemprego EUA", "US", "Médio"),
+    (r"desemprego.*(eua|estados unidos)|(eua|estados unidos).*desemprego", "Desemprego EUA", "US", "Alto"),
+    (r"varejo.*(eua|estados unidos)|(eua|estados unidos).*varejo", "Varejo EUA", "US", "Médio"),
+    (r"\bpmi\b|\bism\b", "PMI / ISM", "US", "Médio"),
+]
+
+CONSULTAS_FEED = {
+    "BR": ["IPCA IBGE divulga", "IGP-M FGV", "Copom Selic decisão", "IBC-Br Banco Central",
+           "IBGE desemprego PNAD", "IBGE varejo produção industrial", "Caged empregos", "PIB Brasil IBGE"],
+    "US": ["payroll EUA vagas", "inflação EUA CPI", "Fed juros decisão", "PIB EUA trimestre",
+           "pedidos seguro-desemprego EUA", "vendas varejo EUA", "PCE inflação EUA", "PMI ISM EUA"],
+}
+
+PALAVRAS_QUEDA = r"\b(cai|caem|caiu|caíram|queda|recua|recuam|recuou|recuo|desacelera|desacelerou|abaixo|contrai|contração|retração|perde|perdem|diminui|reduz|corta|cortou|corte|baixa|deflação|encolhe)\b"
+
+
+def identificar_indicador(titulo):
+    texto = str(titulo).lower()
+    for padrao, rotulo, pais, impacto in INDICADORES_FEED:
+        if re.search(padrao, texto):
+            return rotulo, pais, impacto
+    return None
+
+
+def direcao_manchete(titulo, valor_txt):
+    """True = verde (alta/positivo), False = vermelho (queda/negativo)."""
+    if valor_txt.strip().startswith(("-", "−")):
+        return False
+    return re.search(PALAVRAS_QUEDA, str(titulo).lower()) is None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def buscar_feed_resultados(dias):
+    """Busca em paralelo no Google News RSS (pt-BR) as divulgações de indicadores do Brasil e dos EUA."""
+    tarefas = [(pais, f"{c} when:{dias}d") for pais, lista in CONSULTAS_FEED.items() for c in lista]
+
+    def baixar(tarefa):
+        pais_consulta, consulta = tarefa
+        try:
+            req = Request(URL_GOOGLE_NEWS.format(consulta=quote(consulta)), headers={"User-Agent": UA_NAVEGADOR})
+            with urlopen(req, timeout=8) as resposta:
+                return pais_consulta, feedparser.parse(resposta.read()).entries
+        except Exception:
+            return pais_consulta, None
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        respostas = list(executor.map(baixar, tarefas))
+    if all(entradas is None for _, entradas in respostas):
+        raise RuntimeError("Google News indisponível no momento")
+    limite = datetime.now(FUSO_SAO_PAULO) - timedelta(days=dias)
+    vistos, itens = set(), []
+    for _, entradas in respostas:
+        for entrada in entradas or []:
+            fonte = entrada["source"].get("title", "") if isinstance(entrada.get("source"), dict) else ""
+            titulo = entrada.get("title", "")
+            if fonte and titulo.endswith(f" - {fonte}"):
+                titulo = titulo[: -len(f" - {fonte}")]
+            chave = re.sub(r"\W+", "", titulo.lower())[:90]
+            if not titulo or chave in vistos:
+                continue
+            publicado = entrada.get("published_parsed")
+            if not publicado:
+                continue
+            dt = datetime(*publicado[:6], tzinfo=timezone.utc).astimezone(FUSO_SAO_PAULO)
+            if dt < limite:
+                continue
+            valor = extrair_valor_manchete(titulo)
+            indicador = identificar_indicador(titulo)
+            if not valor or not indicador:
+                continue  # só manchetes de indicador com número divulgado
+            vistos.add(chave)
+            rotulo, pais, impacto = indicador
+            itens.append({"titulo": titulo, "link": entrada.get("link", ""), "fonte": fonte, "data": dt,
+                          "valor": valor, "indicador": rotulo, "pais": pais, "impacto": impacto,
+                          "positivo": direcao_manchete(titulo, valor)})
+    itens.sort(key=lambda x: x["data"], reverse=True)
+    return itens
+
+
+def html_cartao_resultado(item):
+    cor = "#00E676" if item["positivo"] else "#FF5252"
+    bandeira = "🇧🇷" if item["pais"] == "BR" else "🇺🇸"
+    hoje = datetime.now(FUSO_SAO_PAULO).date()
+    quando = item["data"].strftime("%H:%M") if item["data"].date() == hoje else item["data"].strftime("%d/%m %H:%M")
+    meta = " · ".join(x for x in (item["fonte"], f"publicado {item['data'].strftime('%d/%m/%Y %H:%M')}", "ler matéria completa ↗") if x)
+    link = html.escape(item["link"], quote=True)
+    return (
+        f'<a class="res-card" href="{link}" target="_blank" rel="noopener noreferrer">'
+        f'<div class="res-topo"><span class="res-hora">{html.escape(quando)}</span>'
+        f'<span class="res-ind">{bandeira} {html.escape(item["indicador"])}</span>'
+        f'{icone_touros(item["impacto"])}'
+        f'<span class="res-valor" style="color:{cor}">{html.escape(item["valor"])}</span></div>'
+        f'<div class="res-titulo">{html.escape(item["titulo"])}</div>'
+        f'<div class="res-meta">{html.escape(meta)}</div></a>'
+    )
 
 
 def limpar_cache_calendario():
-    for funcao in (buscar_eventos_forexfactory, buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred,
-                   buscar_resultado_noticia):
+    for funcao in (buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred, buscar_feed_resultados):
         funcao.clear()
-    st.session_state.pop("cal_noticias_cache", None)
 
 
 def aba_calendario():
+    st.markdown(CSS_CALENDARIO_NOVO, unsafe_allow_html=True)
     if st.button("🔄 Atualizar Resultados", key="cal_atualizar"):
         limpar_cache_calendario()
         st.rerun()
     try:
         painel_dados_oficiais()
     except Exception:
-        st.warning("Não foi possível carregar o painel oficial (Banco Central / FRED) agora.")
-    titulo_secao("Calendário Econômico")
-    st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Toque em um evento para ver detalhes, impacto e notícias.")
-    css = """<style>
-.cal-card{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#111827;border:1px solid #263244;border-radius:10px;padding:11px 14px;margin:10px 0 4px;color:#E5E7EB}
-.cal-card-hora{font-size:15px;font-weight:800;color:#F9FAFB;font-variant-numeric:tabular-nums}
-.cal-card-moeda{font-size:12px;font-weight:800;color:#93C5FD;letter-spacing:.06em}
-.cal-touros{display:inline-flex;gap:2px;align-items:center;line-height:0}
-.touro-svg{display:block}
-.cal-card-nome{flex:1 1 200px;min-width:0;font-size:14px;font-weight:700;color:#F9FAFB;line-height:1.35}
-.cal-card-valores{display:flex;gap:12px;font-size:12px;color:#9CA3AF;white-space:nowrap;font-variant-numeric:tabular-nums}
-.cal-card-valores b{color:#D1D5DB;font-weight:700}
-.cal-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:4px 0 10px}
-.cal-num{background:#111827;border:1px solid #263244;border-radius:10px;padding:12px 10px;text-align:center}
-.cal-num-rotulo{font-size:11px;color:#9CA3AF;letter-spacing:.04em}
-.cal-num-valor{font-size:22px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums;word-break:break-word}
-.cal-tags{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
-.cal-tag{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid}
-.tag-acima{color:#00E676;background:rgba(0,230,118,.10);border-color:rgba(0,230,118,.35)}
-.tag-abaixo{color:#FF5252;background:rgba(255,82,82,.10);border-color:rgba(255,82,82,.35)}
-.tag-aguardando{color:#FACC15;background:rgba(250,204,21,.10);border-color:rgba(250,204,21,.35)}
-.tag-divulgado{color:#00E676!important;background:rgba(0,230,118,.08);border-color:rgba(0,230,118,.45);text-decoration:none!important}
-.cal-link-divulgado{color:#00E676!important;text-decoration:none!important;font-weight:800}
-.cal-valor-noticia{color:#FFFFFF!important;font-size:15px}
-.cal-manchete{flex-basis:100%;display:block;order:9;margin-top:2px;padding-top:7px;border-top:1px dashed #263244;color:#CBD5E1!important;font-size:12.5px;line-height:1.4;text-decoration:none!important}
-.cal-manchete:hover{color:#FFFFFF!important}
-.cal-manchete-fonte{color:#64748B}
-.cal-link-divulgado:hover,.tag-divulgado:hover{text-decoration:underline!important}
-.tag-neutra{color:#CBD5E1;background:rgba(148,163,184,.10);border-color:rgba(148,163,184,.30)}
-.cal-fonte{font-size:11px;color:#64748B}
-.cal-bloco{background:#0F172A;border:1px solid #1E293B;border-radius:10px;padding:14px 16px;color:#D1D5DB;font-size:14px;line-height:1.55}
-.cal-bloco-titulo{font-size:13px;font-weight:800;color:#93C5FD}
-.cal-bloco-texto{margin-top:6px}
-.cal-cenario{margin-top:8px;padding:10px 12px;border-left:3px solid #334155;border-radius:6px;background:rgba(148,163,184,.05)}
-.cal-cenario.ativo{border-left-color:#FACC15;background:rgba(250,204,21,.07)}
-.cal-cenario-rotulo{font-weight:700;color:#F9FAFB;margin-bottom:3px}
-.cal-hoje{margin-left:8px;font-size:10px;font-weight:800;color:#09090B;background:#FACC15;padding:1px 6px;border-radius:4px;vertical-align:middle}
-.cal-noticias{display:flex;flex-direction:column;gap:8px}
-.cal-noticia{display:block;text-decoration:none!important;background:#111827;border:1px solid #263244;border-radius:8px;padding:10px 12px}
-.cal-noticia:hover{border-color:#93C5FD}
-.cal-noticia-titulo{color:#F9FAFB;font-size:14px;font-weight:600;line-height:1.4}
-.cal-noticia-meta{color:#64748B;font-size:11px;margin-top:4px}
-@media(max-width:520px){.cal-card{padding:10px 12px}.cal-card-nome{flex-basis:100%;order:4}.cal-card-valores{order:5;gap:10px}.cal-nums{gap:6px}.cal-num{padding:10px 6px}.cal-num-valor{font-size:17px}.cal-bloco{padding:12px;font-size:13px}}
-</style>"""
-    st.markdown(css, unsafe_allow_html=True)
+        st.warning("Não foi possível carregar os indicadores oficiais (Banco Central / FRED) agora.")
+
+    titulo_secao("Resultados Econômicos em Tempo Real")
+    st.caption("Divulgações de indicadores do Brasil e dos EUA nas manchetes do Google News · número extraído do título · "
+               "verde = alta / positivo · vermelho = queda / negativo · toque no cartão para ler a matéria.")
     c1, c2, c3 = st.columns(3)
-    periodo = c1.selectbox("Período", ["Hoje", "Amanhã", "Esta Semana"], key="cal_periodo")
-    pais = c2.selectbox("Moeda / País", ["Todas", "EUA (USD)", "Brasil (BRL)", "Zona do Euro (EUR)"], key="cal_pais")
-    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)"], key="cal_impacto")
-    adicionar_eventos_brl()
+    periodo = c1.selectbox("Período", ["Hoje", "Últimos 3 dias", "Últimos 7 dias"], key="cal_periodo_feed")
+    pais = c2.selectbox("País", ["Todos", "Brasil", "EUA"], key="cal_pais_feed")
+    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)"], key="cal_impacto_feed")
+    dias = {"Hoje": 1, "Últimos 3 dias": 3, "Últimos 7 dias": 7}[periodo]
     try:
-        eventos, fonte_eventos = buscar_eventos_economicos_semana()
-        st.caption(f"Fonte da agenda: {fonte_eventos} · Resultados: Google News · Atualização automática a cada 5 minutos.")
+        with st.spinner("Buscando divulgações nas manchetes..."):
+            itens = buscar_feed_resultados(dias)
     except Exception as erro:
-        eventos = []
-        st.warning(f"Não foi possível atualizar os feeds do calendário agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
-    eventos = list(eventos) + st.session_state.get("cal_eventos_brl", [])
-    hoje = datetime.now(FUSO_BRASILIA).date()
-    if periodo == "Hoje":
-        eventos = [e for e in eventos if e["data"] == hoje]
-    elif periodo == "Amanhã":
-        eventos = [e for e in eventos if e["data"] == hoje + timedelta(days=1)]
-    else:
-        inicio_semana = hoje - timedelta(days=hoje.weekday())
-        fim_semana = inicio_semana + timedelta(days=6)
-        eventos = [e for e in eventos if inicio_semana <= e["data"] <= fim_semana]
-    mapa_moedas = {"EUA (USD)": "USD", "Brasil (BRL)": "BRL", "Zona do Euro (EUR)": "EUR"}
-    if pais != "Todas":
-        eventos = [e for e in eventos if e.get("moeda") == mapa_moedas[pais]]
-    if impacto_filtro == "Alto Impacto (3 Touros)":
-        eventos = [e for e in eventos if e.get("impacto") == "Alto"]
-    eventos.sort(key=lambda e: (e["data"], e.get("horario", "23:59"), e.get("nome", "")))
-    if not eventos:
-        st.info("Nenhum evento encontrado para os filtros selecionados. Você pode cadastrar divulgações brasileiras na seção acima.")
+        st.warning(f"Não foi possível buscar as manchetes agora. Toque em 🔄 Atualizar Resultados em instantes. Detalhe: {erro}")
         return
-
-    eventos = [dict(e) for e in eventos]  # cópias: não altera o cache do feed
-    with st.spinner("Buscando resultados já divulgados nas manchetes..."):
-        anexar_resultados_noticias(eventos)
-    consultas = list(dict.fromkeys(consulta_noticias(e) for e in eventos))
-    carregar_auto = len(consultas) <= LIMITE_NOTICIAS_AUTOMATICAS
-    if carregar_auto:
-        with st.spinner("Buscando notícias dos eventos..."):
-            noticias_prontas = noticias_para(consultas)
-    else:
-        cache = st.session_state.get("cal_noticias_cache", {})
-        noticias_prontas = {c: cache[c][1] for c in consultas if c in cache and cache[c][1] is not None}
-
-    dias_pt = {"Monday": "Segunda-feira", "Tuesday": "Terça-feira", "Wednesday": "Quarta-feira", "Thursday": "Quinta-feira", "Friday": "Sexta-feira", "Saturday": "Sábado", "Sunday": "Domingo"}
-    dia_atual = None
-    for indice, evento in enumerate(eventos):
-        if evento["data"] != dia_atual:
-            dia_atual = evento["data"]
-            rotulo = "Hoje" if dia_atual == hoje else ("Amanhã" if dia_atual == hoje + timedelta(days=1) else dia_atual.strftime("%A, %d/%m/%Y"))
-            if "," in rotulo:
-                nome_dia, data_txt = rotulo.split(",", 1)
-                rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
-            titulo_secao(rotulo)
-        renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto)
-    st.caption(f"{len(eventos)} evento(s) exibido(s). Valor atual em verde: favorável à moeda do país · em vermelho: desfavorável. ⏳ Aguardando = evento futuro · ✅ Divulgado = já aconteceu; toque para abrir o resultado oficial no Google News.")
+    if periodo == "Hoje":
+        hoje = datetime.now(FUSO_SAO_PAULO).date()
+        itens = [i for i in itens if i["data"].date() == hoje]
+    if pais != "Todos":
+        itens = [i for i in itens if i["pais"] == ("BR" if pais == "Brasil" else "US")]
+    if impacto_filtro.startswith("Alto"):
+        itens = [i for i in itens if i["impacto"] == "Alto"]
+    if not itens:
+        st.info("Nenhuma divulgação com número encontrada nas manchetes para esse filtro. Tente 'Últimos 3 dias'.")
+        return
+    st.markdown("".join(html_cartao_resultado(i) for i in itens[:40]), unsafe_allow_html=True)
+    st.caption(f"{min(len(itens), 40)} divulgação(ões) exibida(s). O número vem do título da notícia — abra a matéria para conferir "
+               "se é o dado principal (ex.: IPCA mensal × 12 meses). Atualização automática a cada 5 minutos.")
 
 
 def main():
