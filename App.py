@@ -65,6 +65,11 @@ span[data-baseweb="tag"] svg path,
 span[data-baseweb="tag"] [role="presentation"] {
 	color: #00E676 !important; fill: #00E676 !important;
 }
+span[data-baseweb="tag"] svg {
+	color: #00E676 !important;
+	fill: #00E676 !important;
+	font-weight: 700 !important;
+}
 span[data-baseweb="tag"] [role="presentation"]:hover {
 	background-color: rgba(0, 230, 118, 0.15) !important;
 }
