@@ -650,7 +650,7 @@ def mostrar_historico_indicador(ticker, indicador, atuais):
 	except Exception as erro:
 		st.warning(f"Não foi possível carregar o histórico deste indicador: {erro}")
 
- def aba_raiox(resultados):
+def aba_raiox(resultados):
 	if not resultados:
 		st.info("Nenhuma ação carregada.")
 		return
