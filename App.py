@@ -559,12 +559,16 @@ def aba_batalha(resultados):
 		precos = precos[precos.index >= corte].ffill().dropna()
 		if not precos.empty:
 			retorno = (precos / precos.iloc[0] - 1) * 100
+			cores_vivas = ["#00E676", "#D500F9", "#00B0FF"]
 			figura = go.Figure()
-			for nome in retorno:
-				figura.add_trace(go.Scatter(x=retorno.index, y=retorno[nome], name=nome))
-			figura.update_layout(yaxis_title="Variação acumulada (%)",
+			for idx, nome in enumerate(retorno.columns):
+				figura.add_trace(go.Scatter(x=retorno.index, y=retorno[nome], mode="lines", name=nome,
+					line=dict(color=cores_vivas[idx % 3], width=3)))
+			figura.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+				plot_bgcolor="rgba(17,24,39,0.6)", font=dict(color="#FFFFFF"),
+				yaxis_title="Variação acumulada (%)",
 				hovermode="x unified", height=420, legend_orientation="h")
-			st.plotly_chart(figura, width="stretch")
+			st.plotly_chart(figura, width="stretch", theme=None)
 
 	nomes = [t.replace(".SA", "") for t in escolhidas]
 	criterios = [("nota", "Nota", "x")] + [(c, v[0], v[4]) for c, v in INDICADORES.items()]
