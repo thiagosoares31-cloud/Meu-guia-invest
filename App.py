@@ -661,8 +661,8 @@ def aba_raiox(resultados):
 		"Pontos": lambda v: num_br(v, 1),
 	})
 
-	# Indicadores atuais e seus históricos individuais (4 exercícios + TTM).
-	titulo_secao("Indicadores fundamentalistas · Histórico de 4 anos + Atual")
+	# Tabela única e compacta dos indicadores fundamentalistas atuais.
+	titulo_secao("Indicadores Fundamentalistas")
 	indicadores_tela = [
 		("lpa", "LPA", "R$/ação"), ("vpa", "VPA", "R$/ação"),
 		("trailingPE", "P/L", "x"), ("priceToBook", "P/VP", "x"),
@@ -671,19 +671,78 @@ def aba_raiox(resultados):
 		("profitMargins", "Margem Líquida", "%"), ("ebitdaMargins", "Margem EBITDA", "%"),
 		("debtToEquity", "Dívida/Patrimônio", "x"), ("currentRatio", "Liquidez Corrente", "x"),
 	]
-	for inicio in range(0, len(indicadores_tela), 3):
-		cols = st.columns(3)
-		for coluna, (chave, nome, formato) in zip(cols, indicadores_tela[inicio:inicio + 3]):
-			valor = r.get(chave)
-			if formato == "R$/ação":
-				texto = brl(valor)
+	linhas_indicadores = []
+	for chave, nome, unidade in indicadores_tela:
+		valor = numero(r.get(chave))
+		linhas_indicadores.append({"Indicador": nome, "Valor Atual": valor})
+	# Formatação por linha para preservar unidades diferentes na mesma tabela.
+	df_indicadores = pd.DataFrame(linhas_indicadores)
+	def _formatar_indicador_linha(linha):
+		chave, nome, unidade = indicadores_tela[linha.name]
+		valor = numero(linha.get("Valor Atual"))
+		if valor is None:
+			return "N/D"
+		if unidade == "R$/ação":
+			return brl(valor)
+		if unidade == "%":
+			return f"{valor * 100:.2f}%".replace(".", ",")
+		return f"{valor:.2f}x".replace(".", ",")
+	df_indicadores["Valor Atual"] = df_indicadores.apply(_formatar_indicador_linha, axis=1)
+	tabela_html(df_indicadores, min_largura=360)
+
+	# Um único seletor controla o histórico do indicador escolhido.
+	with st.expander("📈 Ver Histórico de 5 anos por Indicador", expanded=False):
+		mapa_indicadores = {nome: (chave, unidade) for chave, nome, unidade in indicadores_tela}
+		indicador_escolhido = st.selectbox(
+			"Selecione o indicador", list(mapa_indicadores),
+			key=f"historico_indicador_{escolhido}",
+		)
+		chave_historico, unidade_historico = mapa_indicadores[indicador_escolhido]
+		try:
+			with st.spinner(f"Carregando histórico de {indicador_escolhido}..."):
+				linhas_historico, _ = _indicadores_anuais(escolhido, chave_historico, r)
+			df_historico = pd.DataFrame(linhas_historico)
+			if df_historico.empty or df_historico["Valor"].map(numero).notna().sum() == 0:
+				st.info(f"Histórico de {indicador_escolhido} indisponível no Yahoo Finance.")
 			else:
-				texto = formatar(valor, formato)
-			with coluna:
-				st.metric(nome, texto)
-				with st.popover("📊 Histórico"):
-					st.caption(f"{nome} · {escolhido.replace('.SA', '')}")
-					mostrar_historico_indicador(escolhido, chave, r)
+				def _rotulo_valor(v):
+					n = numero(v)
+					if n is None:
+						return "Indisponível"
+					if unidade_historico == "R$/ação":
+						return f"R$ {n:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+					if unidade_historico == "%":
+						return f"{n * 100:.2f}%".replace(".", ",")
+					return f"{n:.2f}x".replace(".", ",")
+
+				figura_hist = go.Figure()
+				figura_hist.add_trace(go.Bar(
+					x=df_historico["Período"], y=df_historico["Valor"],
+					text=[_rotulo_valor(v) if numero(v) is not None else "" for v in df_historico["Valor"]],
+					textposition="outside", cliponaxis=False,
+					marker=dict(color="#00E676", line=dict(color="#00B85C", width=1)),
+					hovertemplate="%{x}<br>Valor: %{text}<extra></extra>",
+				))
+				figura_hist.update_layout(
+					height=330, margin=dict(l=12, r=12, t=24, b=12),
+					showlegend=False, paper_bgcolor="rgba(0,0,0,0)",
+					plot_bgcolor="rgba(0,0,0,0)",
+					font=dict(color="#E2E8F0"),
+					xaxis=dict(title=None, showgrid=False),
+					yaxis=dict(title=None, gridcolor="rgba(148,163,184,.15)", zeroline=False),
+					bargap=0.38,
+				)
+				st.plotly_chart(figura_hist, use_container_width=True, config={"displayModeBar": False})
+				valores_resumo = [
+					f"**{periodo}:** {_rotulo_valor(valor)}"
+					for periodo, valor in zip(df_historico["Período"], df_historico["Valor"])
+				]
+				st.markdown("　 · 　".join(valores_resumo))
+				faltantes = df_historico.loc[df_historico["Valor"].map(numero).isna(), "Período"].tolist()
+				if faltantes:
+					st.caption("Dado indisponível para: " + ", ".join(faltantes) + ".")
+		except Exception as erro:
+			st.warning(f"Não foi possível carregar o histórico de {indicador_escolhido}: {erro}")
 
 
 def aba_preco_teto(resultados):
