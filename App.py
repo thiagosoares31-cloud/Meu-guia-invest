@@ -293,8 +293,26 @@ def dividendos_12m(ticker):
 		return None
 
 
-def calcular_nota(dados):
+ def calcular_nota(dados):
 	detalhes, soma, pesos, usados = [], 0.0, 0.0, 0
+	detalhes.append({
+		"Indicador": "LPA",
+		"Valor": brl(dados.get("lpa")),
+		"Nota 0": "-",
+		"Nota 10": "-",
+		"Peso": "-",
+		"Pontos": None,
+		"Situação": "Informativo",
+	})
+	detalhes.append({
+		"Indicador": "VPA",
+		"Valor": brl(dados.get("vpa")),
+		"Nota 0": "-",
+		"Nota 10": "-",
+		"Peso": "-",
+		"Pontos": None,
+		"Situação": "Informativo",
+	})
 	for chave, (nome, ruim, bom, peso, formato) in INDICADORES.items():
 		valor, pontos, situacao = dados.get(chave), None, "Considerado"
 		if dados["banco"] and chave in NAO_BANCOS:
@@ -319,6 +337,7 @@ def calcular_nota(dados):
 		})
 	nota = round(soma / pesos, 1) if usados >= 5 else None
 	return nota, usados, detalhes
+
 
 
 def carregar_acoes(tickers):
@@ -631,7 +650,7 @@ def mostrar_historico_indicador(ticker, indicador, atuais):
 	except Exception as erro:
 		st.warning(f"Não foi possível carregar o histórico deste indicador: {erro}")
 
-def aba_raiox(resultados):
+ def aba_raiox(resultados):
 	if not resultados:
 		st.info("Nenhuma ação carregada.")
 		return
@@ -661,29 +680,64 @@ def aba_raiox(resultados):
 		"Pontos": lambda v: num_br(v, 1),
 	})
 
-	# Indicadores atuais e seus históricos individuais (4 exercícios + TTM).
-	titulo_secao("Indicadores fundamentalistas · Histórico de 4 anos + Atual")
-	indicadores_tela = [
-		("lpa", "LPA", "R$/ação"), ("vpa", "VPA", "R$/ação"),
-		("trailingPE", "P/L", "x"), ("priceToBook", "P/VP", "x"),
-		("enterpriseToEbitda", "EV/EBITDA", "x"), ("dividendYield", "Dividend Yield", "%"),
-		("returnOnEquity", "ROE", "%"), ("returnOnAssets", "ROA", "%"),
-		("profitMargins", "Margem Líquida", "%"), ("ebitdaMargins", "Margem EBITDA", "%"),
-		("debtToEquity", "Dívida/Patrimônio", "x"), ("currentRatio", "Liquidez Corrente", "x"),
-	]
-	for inicio in range(0, len(indicadores_tela), 3):
-		cols = st.columns(3)
-		for coluna, (chave, nome, formato) in zip(cols, indicadores_tela[inicio:inicio + 3]):
-			valor = r.get(chave)
-			if formato == "R$/ação":
-				texto = brl(valor)
+	titulo_secao("Histórico por indicador (4 anos + Atual)")
+	opcoes_indicadores = {
+		"Selecione um indicador...": None,
+		"LPA": ("lpa", "R$/ação"),
+		"VPA": ("vpa", "R$/ação"),
+		"P/L": ("trailingPE", "x"),
+		"P/VP": ("priceToBook", "x"),
+		"EV/EBITDA": ("enterpriseToEbitda", "x"),
+		"Dividend Yield": ("dividendYield", "%"),
+		"ROE": ("returnOnEquity", "%"),
+		"ROA": ("returnOnAssets", "%"),
+		"Margem Líquida": ("profitMargins", "%"),
+		"Margem EBITDA": ("ebitdaMargins", "%"),
+		"Dívida/Patrimônio": ("debtToEquity", "x"),
+		"Liquidez Corrente": ("currentRatio", "x"),
+	}
+	escolhido_ind = st.selectbox(
+		"Escolha o indicador para abrir o gráfico de 5 anos",
+		list(opcoes_indicadores.keys()),
+		key="seletor_historico_5anos",
+	)
+	if opcoes_indicadores[escolhido_ind] is not None:
+		chave_ind, unidade = opcoes_indicadores[escolhido_ind]
+		with st.spinner(f"Carregando histórico de {escolhido_ind}..."):
+			linhas, unidade = _indicadores_anuais(escolhido, chave_ind, r)
+		df_ind = pd.DataFrame(linhas).dropna(subset=["Valor"]).copy()
+		if df_ind.empty:
+			st.info("Histórico indisponível no Yahoo Finance para este indicador.")
+		else:
+			if unidade == "%":
+				valores_plot = df_ind["Valor"] * 100
+				textos = [f"{v:.1f}%".replace(".", ",") for v in valores_plot]
+				eixo_y = "%"
+			elif unidade == "R$/ação":
+				valores_plot = df_ind["Valor"]
+				textos = [f"R$ {v:.2f}".replace(".", ",") for v in valores_plot]
+				eixo_y = "R$"
 			else:
-				texto = formatar(valor, formato)
-			with coluna:
-				st.metric(nome, texto)
-				with st.popover("📊 Histórico"):
-					st.caption(f"{nome} · {escolhido.replace('.SA', '')}")
-					mostrar_historico_indicador(escolhido, chave, r)
+				valores_plot = df_ind["Valor"]
+				textos = [f"{v:.2f}x".replace(".", ",") for v in valores_plot]
+				eixo_y = "Múltiplo (x)"
+
+			cores = ["#3B82F6" if "Atual" not in p else "#00E676" for p in df_ind["Período"]]
+			fig_ind = go.Figure(go.Bar(
+				x=df_ind["Período"],
+				y=valores_plot,
+				text=textos,
+				textposition="outside",
+				marker_color=cores,
+			))
+			fig_ind.update_layout(
+				title=f"{escolhido_ind} · {escolhido.replace('.SA', '')} (4 anos + Atual)",
+				yaxis_title=eixo_y,
+				height=380,
+				margin=dict(t=55, b=25),
+			)
+			st.plotly_chart(fig_ind, width="stretch")
+
 
 
 def aba_preco_teto(resultados):
