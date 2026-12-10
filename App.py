@@ -476,7 +476,8 @@ def aba_raiox(resultados):
 	try:
 		fechamento = buscar_historico(escolhido)["Close"].dropna()
 		variacao = (fechamento.iloc[-1] / fechamento.iloc[0] - 1) * 100
-		figura = go.Figure(go.Scatter(x=fechamento.index, y=fechamento, mode="lines"))
+		figura = go.Figure(go.Scatter(x=fechamento.index, y=fechamento, mode="lines",
+			line=dict(color="#00E676", width=2), fill="tozeroy", fillcolor="rgba(0, 230, 118, 0.12)"))
 		figura.update_layout(
 			title=f"Preço ajustado, até 5 anos ({variacao:+.1f}%)",
 			yaxis_title="R$", hovermode="x unified", height=420,
@@ -734,7 +735,8 @@ def aba_fiis():
 		historico = buscar_historico(fundo)
 		corte = pd.Timestamp.now(tz=historico.index.tz) - pd.DateOffset(years=1)
 		serie = historico.loc[historico.index >= corte, "Close"]
-		figura = go.Figure(go.Scatter(x=serie.index, y=serie, mode="lines"))
+		figura = go.Figure(go.Scatter(x=serie.index, y=serie, mode="lines",
+			line=dict(color="#00E676", width=2), fill="tozeroy", fillcolor="rgba(0, 230, 118, 0.12)"))
 		figura.update_layout(yaxis_title="R$ (ajustado)", height=380)
 		st.plotly_chart(figura, width="stretch")
 	except Exception:
