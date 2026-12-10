@@ -48,6 +48,22 @@ CSS_CABECALHO = """
 	display: inline-block; width: 6px; height: 6px; border-radius: 50%;
 	background: #00E676; margin-right: 5px; vertical-align: middle;
 }
+/* Tags selecionadas no st.multiselect: verde-neon com texto escuro */
+.stMultiSelect [data-baseweb="tag"] {
+	background-color: #00E676 !important; border: 0 !important;
+	border-radius: 6px !important;
+}
+.stMultiSelect [data-baseweb="tag"],
+.stMultiSelect [data-baseweb="tag"] span {
+	color: #052E16 !important; font-weight: 800 !important;
+}
+.stMultiSelect [data-baseweb="tag"] svg,
+.stMultiSelect [data-baseweb="tag"] [role="presentation"] {
+	color: #052E16 !important; fill: #052E16 !important;
+}
+.stMultiSelect [data-baseweb="tag"] [role="presentation"]:hover {
+	background-color: rgba(5, 46, 22, 0.15) !important;
+}
 </style>
 <div class="topo">
 	<span class="marca">B3</span>
