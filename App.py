@@ -659,10 +659,24 @@ def aba_raiox(resultados):
 		format_func=lambda t: f"{t.replace('.SA', '')} - {resultados[t]['nome']}",
 	)
 	r = resultados[escolhido]
-	c1, c2, c3 = st.columns(3)
-	c1.metric("Cotação", brl(r["preco"]))
-	c2.metric("Nota", "Sem nota" if r["nota"] is None else f"{r['nota']:.1f} / 10")
-	c3.metric("Setor", r["setor"])
+	 	nota_val = r["nota"]
+	nota_txt = "Sem nota" if nota_val is None else f"{nota_val:.1f} / 10".replace(".", ",")
+	cor_nota = "#71717A" if nota_val is None else ("#00E676" if nota_val >= 7 else ("#FACC15" if nota_val >= 5 else "#EF4444"))
+	st.markdown(f"""
+	<style>
+	.raiox-cards {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 14px; }}
+	.raiox-card {{ background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 10px; padding: 10px 12px; }}
+	.raiox-rot {{ color: #94A3B8; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }}
+	.raiox-val {{ color: #FAFAFA; font-size: 18px; font-weight: 800; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+	@media (max-width: 520px) {{ .raiox-cards {{ grid-template-columns: 1fr 1fr; }} .raiox-card:last-child {{ grid-column: span 2; }} .raiox-val {{ font-size: 16px; }} }}
+	</style>
+	<div class="raiox-cards">
+		<div class="raiox-card"><div class="raiox-rot">Cotação</div><div class="raiox-val">{html.escape(brl(r["preco"]))}</div></div>
+		<div class="raiox-card"><div class="raiox-rot">Nota Geral</div><div class="raiox-val" style="color:{cor_nota}">{html.escape(nota_txt)}</div></div>
+		<div class="raiox-card"><div class="raiox-rot">Setor</div><div class="raiox-val" style="font-size:15px">{html.escape(str(r["setor"]))}</div></div>
+	</div>
+	""", unsafe_allow_html=True)
+
 	try:
 		fechamento = buscar_historico(escolhido)["Close"].dropna()
 		variacao = (fechamento.iloc[-1] / fechamento.iloc[0] - 1) * 100
