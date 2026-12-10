@@ -1824,7 +1824,72 @@ def renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto
             st.caption("Muitos eventos na lista: toque no botão para buscar as notícias deste evento.")
 
 
+@st.cache_data(ttl=21600, show_spinner=False)
+def buscar_dados_oficiais_bcb():
+    """Últimos dados oficiais do Banco Central (API SGS gratuita, sem chave).
+    432 = Meta Selic (% a.a.) · 13522 = IPCA acumulado 12 meses (%) · 4389 = CDI anualizado base 252 (% a.a.).
+    """
+    series = {"selic": "432", "ipca": "13522", "cdi": "4389"}
+    saida = {}
+    for chave, codigo in series.items():
+        url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/1?formato=json"
+        try:
+            req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; AnaliseB3/1.0)"})
+            with urlopen(req, timeout=8) as resposta:
+                dados = json.loads(resposta.read().decode("utf-8"))
+            valor = float(str(dados[-1]["valor"]).replace(",", "."))
+            if not (-50 < valor < 100):
+                raise ValueError("valor fora do intervalo esperado")
+            saida[chave] = {"valor": valor, "data": str(dados[-1].get("data", "")), "ok": True}
+        except Exception:
+            saida[chave] = {"valor": None, "data": "", "ok": False}
+    if not saida["cdi"]["ok"] and saida["selic"]["ok"]:
+        saida["cdi"] = {"valor": max(0.0, saida["selic"]["valor"] - 0.10),
+                        "data": saida["selic"]["data"], "ok": False, "estimado": True}
+    return saida
+
+
+def painel_dados_oficiais_bcb():
+    dados = buscar_dados_oficiais_bcb()
+    itens = [
+        ("Meta Selic", dados["selic"], "% a.a.", "Copom · SGS 432"),
+        ("IPCA 12 meses", dados["ipca"], "%", "IBGE · SGS 13522"),
+        ("CDI", dados["cdi"], "% a.a.", "Anualizado · SGS 4389"),
+    ]
+    css = """<style>
+.bcb-painel{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px}
+.bcb-card{flex:1 1 160px;background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:10px;padding:12px 14px}
+.bcb-rotulo{color:#00E676;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+.bcb-valor{color:#FFFFFF;font-size:24px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+.bcb-valor small{font-size:13px;color:#94A3B8;font-weight:600;margin-left:4px}
+.bcb-info{color:#94A3B8;font-size:12px;margin-top:3px}
+</style>"""
+    partes = [css, '<div class="bcb-painel">']
+    for rotulo, item, unidade, fonte in itens:
+        valor = num_br(item["valor"]) if item["valor"] is not None else "N/D"
+        unidade_txt = unidade if item["valor"] is not None else ""
+        if item.get("estimado"):
+            info = "Estimado: Selic − 0,10 p.p. (API do CDI indisponível)"
+        elif item["ok"]:
+            info = f"{fonte} · ref. {item['data']}"
+        else:
+            info = "API do Banco Central indisponível no momento"
+        partes.append(
+            f'<div class="bcb-card"><div class="bcb-rotulo">{html.escape(rotulo)}</div>'
+            f'<div class="bcb-valor">{valor}<small>{unidade_txt}</small></div>'
+            f'<div class="bcb-info">{html.escape(info)}</div></div>'
+        )
+    partes.append("</div>")
+    titulo_secao("Últimos Dados Oficiais do Brasil")
+    st.markdown("".join(partes), unsafe_allow_html=True)
+    st.caption("Fonte: Banco Central do Brasil (API SGS, gratuita). Atualização automática a cada 6 horas.")
+
+
 def aba_calendario():
+    try:
+        painel_dados_oficiais_bcb()
+    except Exception:
+        st.warning("Não foi possível carregar os dados oficiais do Banco Central agora.")
     titulo_secao("Calendário Econômico")
     st.caption("Eventos macroeconômicos da semana · Horários convertidos para Brasília (UTC−3) · Toque em um evento para ver detalhes, impacto e notícias.")
     css = """<style>
