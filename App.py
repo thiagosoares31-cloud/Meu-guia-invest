@@ -525,6 +525,7 @@ def _preco_no_fechamento_fiscal(history, data_fiscal):
 		return None
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
 def _indicadores_anuais(ticker, indicador, atuais):
 	"""Retorna quatro exercícios anuais disponíveis e o valor Atual (TTM)."""
 	rotulos = {
@@ -604,32 +605,64 @@ def _indicadores_anuais(ticker, indicador, atuais):
 	return linhas, rotulos.get(indicador, (indicador, ""))[1]
 
 
-def mostrar_historico_indicador(ticker, indicador, atuais):
+@st.dialog("Histórico de 5 Anos")
+def dialog_historico_indicador(ticker, indicador, valor_atual):
+	"""Carrega demonstrativos somente depois do clique no indicador."""
 	rotulos = {
 		"lpa": "LPA", "vpa": "VPA", "trailingPE": "P/L", "priceToBook": "P/VP",
 		"enterpriseToEbitda": "EV/EBITDA", "dividendYield": "Dividend Yield",
 		"returnOnEquity": "ROE", "returnOnAssets": "ROA", "profitMargins": "Margem Líquida",
-		"ebitdaMargins": "Margem EBITDA", "debtToEquity": "Dívida/Patrimônio", "currentRatio": "Liquidez Corrente",
+		"ebitdaMargins": "Margem EBITDA", "debtToEquity": "Dívida/Patrimônio",
+		"currentRatio": "Liquidez Corrente",
 	}
-	unidade = "R$/ação" if indicador in ("lpa", "vpa") else ("%" if indicador in ("dividendYield", "returnOnEquity", "returnOnAssets", "profitMargins", "ebitdaMargins") else "x")
+	unidade = "R$/ação" if indicador in ("lpa", "vpa") else (
+		"%" if indicador in ("dividendYield", "returnOnEquity", "returnOnAssets",
+			"profitMargins", "ebitdaMargins") else "x"
+	)
+	st.caption(f"{ticker.replace('.SA', '')} · {rotulos.get(indicador, indicador)}")
 	try:
-		with st.spinner(f"Carregando histórico de {rotulos.get(indicador, indicador)}..."):
-			linhas, unidade = _indicadores_anuais(ticker, indicador, atuais)
+		with st.spinner("Carregando histórico anual..."):
+			linhas, unidade = _indicadores_anuais(
+				ticker, indicador, {indicador: valor_atual}
+			)
 		df = pd.DataFrame(linhas)
 		validos = df.dropna(subset=["Valor"]).copy()
 		if validos.empty:
 			st.info("Histórico indisponível no Yahoo Finance para este indicador.")
 		else:
-			grafico = validos.set_index("Período")[["Valor"]]
-			st.bar_chart(grafico, y="Valor", height=220)
-			df["Valor"] = df["Valor"].map(lambda v: "Indisponível" if numero(v) is None else
-				(f"{v * 100:.2f}%" if unidade == "%" else (f"R$ {v:.2f}" if unidade == "R$/ação" else f"{v:.2f}x")).replace(".", ","))
-			st.dataframe(df[["Período", "Valor"]], hide_index=True, use_container_width=True)
-			faltantes = df[df["Valor"] == "Indisponível"]["Período"].tolist()
-			if faltantes:
-				st.caption("Dado indisponível para: " + ", ".join(faltantes) + ".")
+			figura = go.Figure()
+			figura.add_trace(go.Bar(
+				x=validos["Período"], y=validos["Valor"],
+				marker=dict(color="#00E676", line=dict(color="#00B85C", width=1)),
+				hovertemplate="%{x}<br>Valor: %{y:,.3f}<extra></extra>",
+			))
+			figura.update_layout(
+				height=300, margin=dict(l=8, r=8, t=12, b=8),
+				showlegend=False, paper_bgcolor="rgba(0,0,0,0)",
+				plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#E2E8F0"),
+				xaxis=dict(title=None, showgrid=False),
+				yaxis=dict(title=None, gridcolor="rgba(148,163,184,.15)", zeroline=False),
+				bargap=0.38,
+			)
+			st.plotly_chart(figura, use_container_width=True,
+				config={"displayModeBar": False})
+
+		def formatar_valor(v):
+			n = numero(v)
+			if n is None:
+				return "Indisponível"
+			if unidade == "R$/ação":
+				return brl(n)
+			if unidade == "%":
+				return f"{n * 100:.2f}%".replace(".", ",")
+			return f"{n:.2f}x".replace(".", ",")
+
+		df["Valor"] = df["Valor"].map(formatar_valor)
+		st.dataframe(df[["Período", "Valor"]], hide_index=True,
+			use_container_width=True, height=210)
 	except Exception as erro:
-		st.warning(f"Não foi possível carregar o histórico deste indicador: {erro}")
+		st.warning(f"Não foi possível carregar o histórico: {erro}")
+
 
 def aba_raiox(resultados):
 	if not resultados:
@@ -656,94 +689,64 @@ def aba_raiox(resultados):
 		st.plotly_chart(figura, width="stretch")
 	except Exception:
 		st.warning("Não foi possível carregar o histórico agora.")
+
 	titulo_secao("Pontuação por indicador")
-	tabela_html(pd.DataFrame(r["detalhes"]), formatos={
-		"Pontos": lambda v: num_br(v, 1),
-	})
-
-	# Tabela única e compacta dos indicadores fundamentalistas atuais.
-	titulo_secao("Indicadores Fundamentalistas")
-	indicadores_tela = [
-		("lpa", "LPA", "R$/ação"), ("vpa", "VPA", "R$/ação"),
-		("trailingPE", "P/L", "x"), ("priceToBook", "P/VP", "x"),
-		("enterpriseToEbitda", "EV/EBITDA", "x"), ("dividendYield", "Dividend Yield", "%"),
-		("returnOnEquity", "ROE", "%"), ("returnOnAssets", "ROA", "%"),
-		("profitMargins", "Margem Líquida", "%"), ("ebitdaMargins", "Margem EBITDA", "%"),
-		("debtToEquity", "Dívida/Patrimônio", "x"), ("currentRatio", "Liquidez Corrente", "x"),
-	]
-	linhas_indicadores = []
-	for chave, nome, unidade in indicadores_tela:
+	# LPA e VPA entram na mesma grade de comparação, sem alterar a nota.
+	colunas_detalhe = ["Indicador", "Valor", "Nota 0", "Nota 10", "Peso", "Pontos", "Situação"]
+	detalhes = pd.DataFrame(r["detalhes"])
+	linhas_info = []
+	for chave, nome, unidade in [
+		("lpa", "LPA", "R$/ação"), ("vpa", "VPA", "R$/ação")
+	]:
 		valor = numero(r.get(chave))
-		linhas_indicadores.append({"Indicador": nome, "Valor Atual": valor})
-	# Formatação por linha para preservar unidades diferentes na mesma tabela.
-	df_indicadores = pd.DataFrame(linhas_indicadores)
-	def _formatar_indicador_linha(linha):
-		chave, nome, unidade = indicadores_tela[linha.name]
-		valor = numero(linha.get("Valor Atual"))
-		if valor is None:
-			return "N/D"
-		if unidade == "R$/ação":
-			return brl(valor)
-		if unidade == "%":
-			return f"{valor * 100:.2f}%".replace(".", ",")
-		return f"{valor:.2f}x".replace(".", ",")
-	df_indicadores["Valor Atual"] = df_indicadores.apply(_formatar_indicador_linha, axis=1)
-	tabela_html(df_indicadores, min_largura=360)
-
-	# Um único seletor controla o histórico do indicador escolhido.
-	with st.expander("📈 Ver Histórico de 5 anos por Indicador", expanded=False):
-		mapa_indicadores = {nome: (chave, unidade) for chave, nome, unidade in indicadores_tela}
-		indicador_escolhido = st.selectbox(
-			"Selecione o indicador", list(mapa_indicadores),
-			key=f"historico_indicador_{escolhido}",
+		linhas_info.append({
+			"Indicador": nome,
+			"Valor": brl(valor),
+			"Nota 0": "—", "Nota 10": "—", "Peso": "—",
+			"Pontos": "—", "Situação": "Informativo",
+		})
+	if not detalhes.empty:
+		detalhes = detalhes[colunas_detalhe]
+	# Os dois indicadores por ação aparecem junto aos indicadores pontuados.
+	tabela_indicadores = pd.concat(
+		[pd.DataFrame(linhas_info, columns=colunas_detalhe), detalhes],
+		ignore_index=True,
+	)
+	tabela_indicadores = tabela_indicadores[
+		tabela_indicadores["Indicador"].isin(
+			["LPA", "VPA", "P/L", "P/VP", "EV/EBITDA", "Dividend Yield",
+			 "ROE", "ROA", "Margem Líquida", "Margem EBITDA",
+			 "Dívida/Patrimônio", "Liquidez Corrente"]
 		)
-		chave_historico, unidade_historico = mapa_indicadores[indicador_escolhido]
-		try:
-			with st.spinner(f"Carregando histórico de {indicador_escolhido}..."):
-				linhas_historico, _ = _indicadores_anuais(escolhido, chave_historico, r)
-			df_historico = pd.DataFrame(linhas_historico)
-			if df_historico.empty or df_historico["Valor"].map(numero).notna().sum() == 0:
-				st.info(f"Histórico de {indicador_escolhido} indisponível no Yahoo Finance.")
-			else:
-				def _rotulo_valor(v):
-					n = numero(v)
-					if n is None:
-						return "Indisponível"
-					if unidade_historico == "R$/ação":
-						return f"R$ {n:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
-					if unidade_historico == "%":
-						return f"{n * 100:.2f}%".replace(".", ",")
-					return f"{n:.2f}x".replace(".", ",")
+	]
 
-				figura_hist = go.Figure()
-				figura_hist.add_trace(go.Bar(
-					x=df_historico["Período"], y=df_historico["Valor"],
-					text=[_rotulo_valor(v) if numero(v) is not None else "" for v in df_historico["Valor"]],
-					textposition="outside", cliponaxis=False,
-					marker=dict(color="#00E676", line=dict(color="#00B85C", width=1)),
-					hovertemplate="%{x}<br>Valor: %{text}<extra></extra>",
-				))
-				figura_hist.update_layout(
-					height=330, margin=dict(l=12, r=12, t=24, b=12),
-					showlegend=False, paper_bgcolor="rgba(0,0,0,0)",
-					plot_bgcolor="rgba(0,0,0,0)",
-					font=dict(color="#E2E8F0"),
-					xaxis=dict(title=None, showgrid=False),
-					yaxis=dict(title=None, gridcolor="rgba(148,163,184,.15)", zeroline=False),
-					bargap=0.38,
-				)
-				st.plotly_chart(figura_hist, use_container_width=True, config={"displayModeBar": False})
-				valores_resumo = [
-					f"**{periodo}:** {_rotulo_valor(valor)}"
-					for periodo, valor in zip(df_historico["Período"], df_historico["Valor"])
-				]
-				st.markdown("　 · 　".join(valores_resumo))
-				faltantes = df_historico.loc[df_historico["Valor"].map(numero).isna(), "Período"].tolist()
-				if faltantes:
-					st.caption("Dado indisponível para: " + ", ".join(faltantes) + ".")
-		except Exception as erro:
-			st.warning(f"Não foi possível carregar o histórico de {indicador_escolhido}: {erro}")
-
+	# Cabeçalho e células alinhados; cada nome é um botão que abre o diálogo.
+	larguras = [2.0, 1.35, 1.0, 1.0, 0.65, 0.8, 1.45]
+	cab = st.columns(larguras)
+	for coluna, rotulo in zip(cab, colunas_detalhe):
+		coluna.markdown(f"**{rotulo}**")
+	st.divider()
+	mapa_chaves = {
+		"LPA": "lpa", "VPA": "vpa", "P/L": "trailingPE", "P/VP": "priceToBook",
+		"EV/EBITDA": "enterpriseToEbitda", "Dividend Yield": "dividendYield",
+		"ROE": "returnOnEquity", "ROA": "returnOnAssets",
+		"Margem Líquida": "profitMargins", "Margem EBITDA": "ebitdaMargins",
+		"Dívida/Patrimônio": "debtToEquity", "Liquidez Corrente": "currentRatio",
+	}
+	for _, linha in tabela_indicadores.iterrows():
+		cels = st.columns(larguras)
+		nome = str(linha["Indicador"])
+		chave = mapa_chaves.get(nome)
+		if chave:
+			if cels[0].button(nome, key=f"hist_{escolhido}_{chave}",
+					use_container_width=True):
+				dialog_historico_indicador(escolhido, chave, numero(r.get(chave)))
+		else:
+			cels[0].markdown(f"**{nome}**")
+		for i, coluna in enumerate(colunas_detalhe[1:], start=1):
+			valor = linha[coluna]
+			cels[i].markdown(str(valor) if valor is not None else "—")
+		st.divider()
 
 def aba_preco_teto(resultados):
 	if not resultados:
