@@ -128,6 +128,83 @@ def brl(valor):
 	return "R$ " + f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+CSS_TABELA_HTML = """
+<style>
+.tab-wrap { width: 100%; overflow-x: auto; border: 1px solid #1E293B;
+	border-radius: 10px; margin: 8px 0 14px; background: #0F172A; }
+.tab-html { width: 100%; border-collapse: collapse;
+	font-family: ui-sans-serif, system-ui, sans-serif; }
+.tab-html thead th { background: #063729; color: #00E676; font-weight: 800;
+	text-transform: uppercase; letter-spacing: .07em; font-size: 12px;
+	padding: 12px 12px; text-align: left; border-bottom: 1px solid #1E293B;
+	white-space: nowrap; }
+.tab-html tbody td { background: #0F172A; color: #E2E8F0; font-size: 14px;
+	padding: 11px 12px; border-bottom: 1px solid #1E293B; white-space: nowrap;
+	font-variant-numeric: tabular-nums; }
+.tab-html tbody td:first-child { color: #FFFFFF; font-size: 15px; font-weight: 800; }
+.tab-html tbody tr:last-child td { border-bottom: 0; }
+.tab-html tbody tr:hover td { background: #131D33; }
+.tab-html tbody td.destaque { background: rgba(0, 230, 118, 0.16); color: #4ADE80; font-weight: 700; }
+.tab-html tbody tr.destaque-linha td { background: rgba(0, 230, 118, 0.09); color: #86EFAC; font-weight: 700; }
+.tab-html tbody tr.destaque-linha td:first-child { color: #FFFFFF; }
+.tab-tag { color: #00E676; font-size: 10px; margin-left: 7px; letter-spacing: .05em; font-weight: 800; }
+</style>
+"""
+
+
+def num_br(valor, casas=2, sufixo=""):
+	n = numero(valor)
+	if n is None:
+		return "N/D"
+	return f"{n:,.{casas}f}".replace(",", "_").replace(".", ",").replace("_", ".") + sufixo
+
+
+def texto_celula(valor):
+	if valor is None:
+		return "N/D"
+	if isinstance(valor, float) and pd.isna(valor):
+		return "N/D"
+	if isinstance(valor, bool):
+		return "Sim" if valor else "Não"
+	if isinstance(valor, int):
+		return str(valor)
+	if isinstance(valor, float):
+		return num_br(valor)
+	return str(valor)
+
+
+def tabela_html(df, formatos=None, destaques=None, indice=None, min_largura=None):
+	"""Renderiza um DataFrame como tabela HTML no visual escuro do Ranking.
+
+	formatos: dict coluna -> função(valor) -> texto.
+	destaques: DataFrame booleano (mesmo índice/colunas) com as células a destacar em verde.
+	indice: se informado, mostra o índice do DataFrame como primeira coluna com esse título.
+	"""
+	formatos = formatos or {}
+	colunas = list(df.columns)
+	cabecalhos = ([indice] if indice is not None else []) + colunas
+	estilo_min = f' style="min-width:{int(min_largura)}px"' if min_largura else ""
+	partes = [CSS_TABELA_HTML, f'<div class="tab-wrap"><table class="tab-html"{estilo_min}><thead><tr>']
+	partes.extend(f"<th>{html.escape(str(c))}</th>" for c in cabecalhos)
+	partes.append("</tr></thead><tbody>")
+	for rotulo, linha in df.iterrows():
+		partes.append("<tr>")
+		if indice is not None:
+			partes.append(f"<td>{html.escape(str(rotulo))}</td>")
+		for coluna in colunas:
+			valor = linha[coluna]
+			funcao = formatos.get(coluna)
+			texto = funcao(valor) if funcao else texto_celula(valor)
+			classe = ""
+			if destaques is not None and coluna in destaques.columns and rotulo in destaques.index:
+				if bool(destaques.at[rotulo, coluna]):
+					classe = ' class="destaque"'
+			partes.append(f"<td{classe}>{html.escape(str(texto))}</td>")
+		partes.append("</tr>")
+	partes.append("</tbody></table></div>")
+	st.markdown("".join(partes), unsafe_allow_html=True)
+
+
 def normalizar(texto):
 	ticker = texto.strip().upper()
 	if ticker and not ticker.endswith(".SA"):
@@ -392,7 +469,9 @@ def aba_raiox(resultados):
 	except Exception:
 		st.warning("Não foi possível carregar o histórico agora.")
 	titulo_secao("Pontuação por indicador")
-	st.dataframe(pd.DataFrame(r["detalhes"]), hide_index=True, width="stretch")
+	tabela_html(pd.DataFrame(r["detalhes"]), formatos={
+		"Pontos": lambda v: num_br(v, 1),
+	})
 
 
 def aba_preco_teto(resultados):
@@ -422,18 +501,13 @@ def aba_preco_teto(resultados):
 	numericas = [c for c in tabela.columns if c not in ("Ticker", "Data Último Dividendo")]
 	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
 
-	def destacar(linha):
-		estilos = pd.Series("", index=linha.index)
-		for justo, margem in [("Teto Barsi", "Margem Barsi (%)"),
-			("Valor Graham", "Margem Graham (%)")]:
-			if pd.notna(linha[margem]) and linha[margem] > 0:
-				estilos[[justo, margem]] = ESTILO_VERDE
-		return estilos
-
-	estilo = tabela.style.apply(destacar, axis=1).format(
-		"{:.2f}", subset=numericas, na_rep="N/D"
-	)
-	st.dataframe(estilo, hide_index=True, width="stretch")
+	destaques = pd.DataFrame(False, index=tabela.index, columns=tabela.columns)
+	for justo, margem in [("Teto Barsi", "Margem Barsi (%)"),
+		("Valor Graham", "Margem Graham (%)")]:
+		positivo = tabela[margem].notna() & (tabela[margem] > 0)
+		destaques.loc[positivo, [justo, margem]] = True
+	tabela_html(tabela, formatos={c: num_br for c in numericas},
+		destaques=destaques, min_largura=1100)
 	st.caption(
 		"Margem = (preço justo - cotação) / preço justo. Verde: cotação abaixo do preço calculado. "
 		"Dividendos extraordinários podem inflar o teto de Barsi."
@@ -494,7 +568,7 @@ def aba_batalha(resultados):
 	indice = [c[1] for c in criterios]
 	tabela = pd.DataFrame(textos, index=indice, columns=nomes)
 	cores = pd.DataFrame(estilos, index=indice, columns=nomes)
-	st.dataframe(tabela.style.apply(lambda _: cores, axis=None), width="stretch")
+	tabela_html(tabela, destaques=cores != "", indice="Critério")
 	st.caption("Verde indica o melhor valor em cada critério.")
 
 
@@ -562,9 +636,9 @@ def aba_daytrade(tickers):
 				continue
 	if linhas:
 		tabela = pd.DataFrame(linhas)
-		config = {c: st.column_config.NumberColumn(format="%.2f") for c in
+		formatos = {c: num_br for c in
 			["Último", "Variação dia (%)", "Volume relativo", "IFR 14", "EMA 9", "EMA 21"]}
-		st.dataframe(tabela, column_config=config, hide_index=True, width="stretch")
+		tabela_html(tabela, formatos=formatos, min_largura=1000)
 	else:
 		st.warning("Sem dados intradiários no momento.")
 
@@ -632,11 +706,9 @@ def aba_fiis():
 	tabela = pd.DataFrame(linhas)
 	numericas = ["Cotação", "P/VP", "Dividend Yield (%)"]
 	tabela[numericas] = tabela[numericas].apply(pd.to_numeric, errors="coerce")
-	estilo = tabela.style.apply(
-		lambda s: [ESTILO_VERDE if pd.notna(v) and 0 < v < 1 else "" for v in s],
-		subset=["P/VP"],
-	).format("{:.2f}", subset=numericas, na_rep="N/D")
-	st.dataframe(estilo, hide_index=True, width="stretch")
+	destaques = pd.DataFrame(False, index=tabela.index, columns=tabela.columns)
+	destaques["P/VP"] = tabela["P/VP"].notna() & (tabela["P/VP"] > 0) & (tabela["P/VP"] < 1)
+	tabela_html(tabela, formatos={c: num_br for c in numericas}, destaques=destaques)
 	st.caption("Verde: P/VP abaixo de 1,00. O Yahoo costuma falhar no P/VP de FIIs; "
 		"confira no relatório do fundo.")
 
@@ -1025,11 +1097,11 @@ def aba_minha_carteira(resultados):
 	m3.metric("Dividendos Anuais Estimados", brl(dividendos_estimados))
 	m4.metric("Renda Mensal Estimada", brl(dividendos_estimados / 12))
 	tabela = pd.DataFrame(linhas)
-	st.dataframe(tabela, hide_index=True, width="stretch", column_config={
-		"Quantidade": st.column_config.NumberColumn(format="%.4f"),
-		**{c: st.column_config.NumberColumn(format="R$ %.2f") for c in ["Preço Médio", "Preço Atual", "Valor Atual", "Lucro/Prejuízo"]},
-		"DY Atual (%)": st.column_config.NumberColumn(format="%.2f%%"),
-	})
+	tabela_html(tabela, formatos={
+		"Quantidade": lambda v: num_br(v, 4),
+		**{c: (lambda v: brl(numero(v))) for c in ["Preço Médio", "Preço Atual", "Valor Atual", "Lucro/Prejuízo"]},
+		"DY Atual (%)": lambda v: num_br(v, 2, "%"),
+	}, min_largura=900)
 	figura = go.Figure(go.Pie(labels=tabela["Setor"], values=tabela["Valor Atual"], hole=0.58,
 		textinfo="label+percent", hovertemplate="%{label}<br>R$ %{value:,.2f}<extra></extra>"))
 	figura.update_layout(title="Distribuição da carteira por setor", height=420)
@@ -1234,23 +1306,11 @@ def aba_renda_fixa():
     figura.update_yaxes(gridcolor="#27272A", tickprefix="R$ ", tickformat=",.2f")
     st.plotly_chart(figura, width="stretch")
 
-    estilo = """
-    <style>
-    .rf-wrap{overflow-x:auto;border:1px solid #27272A;border-radius:12px;margin:8px 0 14px}
-    .rf-table{width:100%;border-collapse:collapse;min-width:760px;font-family:ui-sans-serif,system-ui,sans-serif}
-    .rf-table th{background:#052E1B;color:#00E676;padding:13px 12px;text-align:right;font-size:11px;letter-spacing:.07em;text-transform:uppercase;border-bottom:1px solid #166534;white-space:nowrap}
-    .rf-table th:first-child,.rf-table td:first-child{text-align:left}
-    .rf-table td{padding:13px 12px;color:#E4E4E7;text-align:right;font-size:13px;border-bottom:1px solid #27272A;white-space:nowrap}
-    .rf-table tr:last-child td{border-bottom:0}.rf-table tr:hover td{background:rgba(255,255,255,.035)}
-    .rf-table .winner td{background:rgba(0,230,118,.09);color:#86EFAC;font-weight:700}
-    .rf-table .produto{font-weight:800;color:#FAFAFA}
-    .rf-tag{color:#00E676;font-size:10px;margin-left:7px;letter-spacing:.05em}
-    </style>"""
-    partes = [estilo, '<div class="rf-wrap"><table class="rf-table"><thead><tr><th>Aplicação</th><th>Valor investido</th><th>Rendimento líquido</th><th>Imposto pago</th><th>Custos estimados</th><th>Saldo final líquido</th></tr></thead><tbody>']
+    partes = [CSS_TABELA_HTML, '<div class="tab-wrap"><table class="tab-html" style="min-width:760px"><thead><tr><th>Aplicação</th><th>Valor investido</th><th>Rendimento líquido</th><th>Imposto pago</th><th>Custos estimados</th><th>Saldo final líquido</th></tr></thead><tbody>']
     for nome, r in sorted(resultados.items(), key=lambda item: item[1]["saldo"], reverse=True):
-        classe = "winner" if nome == melhor else ""
-        rotulo = html.escape(nome) + ('<span class="rf-tag">MAIOR RETORNO</span>' if nome == melhor else '')
-        partes.append(f'<tr class="{classe}"><td class="produto">{rotulo}</td><td>{brl(r["investido"])}</td><td>{brl(r["rendimento"])}</td><td>{brl(r["imposto"])}</td><td>{brl(r["custos"])}</td><td>{brl(r["saldo"])}</td></tr>')
+        classe = ' class="destaque-linha"' if nome == melhor else ""
+        rotulo = html.escape(nome) + ('<span class="tab-tag">MAIOR RETORNO</span>' if nome == melhor else '')
+        partes.append(f'<tr{classe}><td>{rotulo}</td><td>{brl(r["investido"])}</td><td>{brl(r["rendimento"])}</td><td>{brl(r["imposto"])}</td><td>{brl(r["custos"])}</td><td>{brl(r["saldo"])}</td></tr>')
     partes.append('</tbody></table></div>')
     st.markdown("".join(partes), unsafe_allow_html=True)
     st.caption("IR aplicado por aporte/lote no resgate: 22,5% até 180 dias; 20% de 181 a 360; 17,5% de 361 a 720; 15% acima de 720 dias. Poupança e LCI/LCA consideradas isentas para pessoa física.")
