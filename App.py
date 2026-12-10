@@ -293,7 +293,7 @@ def dividendos_12m(ticker):
 		return None
 
 
- def calcular_nota(dados):
+def calcular_nota(dados):
 	detalhes, soma, pesos, usados = [], 0.0, 0.0, 0
 	detalhes.append({
 		"Indicador": "LPA",
