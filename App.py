@@ -541,12 +541,28 @@ def aba_preco_teto(resultados):
 
 
 def aba_batalha(resultados):
-	escolhidas = st.multiselect(
-		"Escolha 2 ou 3 ações", list(resultados), default=list(resultados)[:2],
-		max_selections=3, format_func=lambda t: t.replace(".SA", ""),
-	)
+	tks = list(resultados)
+	if len(tks) < 2:
+		st.info("Adicione pelo menos 2 ações na carteira analisada para comparar.")
+		return
+
+	def indice_padrao(ticker, reserva):
+		return tks.index(ticker) if ticker in tks else min(reserva, len(tks) - 1)
+
+	sem_sa = lambda t: t.replace(".SA", "")
+	col1, col2, col3 = st.columns(3)
+	acao1 = col1.selectbox("Ação 1", tks, index=indice_padrao("PETR4.SA", 0),
+		format_func=sem_sa, key="batalha_acao1")
+	acao2 = col2.selectbox("Ação 2", tks, index=indice_padrao("VALE3.SA", 1),
+		format_func=sem_sa, key="batalha_acao2")
+	acao3 = col3.selectbox("Ação 3 (Opcional)", ["Nenhuma"] + tks, index=0,
+		format_func=lambda t: t if t == "Nenhuma" else sem_sa(t), key="batalha_acao3")
+	escolhidas = []
+	for acao in (acao1, acao2, acao3):
+		if acao != "Nenhuma" and acao not in escolhidas:
+			escolhidas.append(acao)
 	if len(escolhidas) < 2:
-		st.info("Selecione pelo menos 2 ações.")
+		st.info("Selecione pelo menos 2 ações diferentes.")
 		return
 	anos = st.radio("Período", [1, 3, 5], horizontal=True,
 		format_func=lambda a: f"{a} ano" + ("s" if a > 1 else ""))
@@ -563,7 +579,7 @@ def aba_batalha(resultados):
 		precos = precos[precos.index >= corte].ffill().dropna()
 		if not precos.empty:
 			retorno = (precos / precos.iloc[0] - 1) * 100
-			cores_vivas = ["#00E676", "#D500F9", "#00B0FF"]
+			cores_vivas = ["#00E676", "#FACC15", "#FF6D00"]
 			figura = go.Figure()
 			for idx, nome in enumerate(retorno.columns):
 				figura.add_trace(go.Scatter(x=retorno.index, y=retorno[nome], mode="lines", name=nome,
