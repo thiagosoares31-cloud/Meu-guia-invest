@@ -1405,21 +1405,8 @@ def converter_horario_evento(valor):
         return None
 
 
-URL_CALENDARIO_MYFXBOOK = "https://www.myfxbook.com/rss/forex-economic-calendar-events"
 UA_NAVEGADOR = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-PAISES_MOEDAS_MYFXBOOK = {
-    "United States": "USD", "Euro Area": "EUR", "Eurozone": "EUR", "European Union": "EUR",
-    "Germany": "EUR", "France": "EUR", "Italy": "EUR", "Spain": "EUR", "Brazil": "BRL",
-    "United Kingdom": "GBP", "Japan": "JPY", "China": "CNY", "Canada": "CAD",
-    "Australia": "AUD", "Switzerland": "CHF", "New Zealand": "NZD",
-}
-
-
-def _texto_limpo(valor):
-    texto = html.unescape(re.sub(r"<[^>]+>", " ", str(valor or "")))
-    texto = re.sub(r"\s+", " ", texto).strip()
-    return texto if texto and texto not in ("-", "--", "N/A") else ""
 
 
 def converter_evento_ff(item):
@@ -1469,99 +1456,9 @@ def buscar_eventos_forexfactory():
     return eventos
 
 
-def _valores_descricao_myfxbook(descricao):
-    """Lê a tabela HTML da descrição (Impact / Previous / Consensus / Actual)."""
-    cabecalhos = [_texto_limpo(c).lower() for c in re.findall(r"<th[^>]*>(.*?)</th>", descricao, re.S | re.I)]
-    celulas = [_texto_limpo(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", descricao, re.S | re.I)]
-    if not cabecalhos and celulas and len(celulas) % 2 == 0:
-        # Tabela sem <th>: primeira metade são os títulos, segunda metade os valores.
-        metade = len(celulas) // 2
-        cabecalhos, celulas = [c.lower() for c in celulas[:metade]], celulas[metade:]
-    valores = {}
-    for titulo, valor in zip(cabecalhos, celulas[-len(cabecalhos):] if cabecalhos else []):
-        if "time left" in titulo:
-            valores["falta"] = valor
-        elif "impact" in titulo:
-            valores["impacto"] = valor
-        elif "previous" in titulo:
-            valores["anterior"] = valor
-        elif "consensus" in titulo or "forecast" in titulo:
-            valores["projecao"] = valor
-        elif "actual" in titulo:
-            valores["atual"] = valor
-    if "impacto" not in valores:
-        texto = _texto_limpo(descricao).lower()
-        valores["impacto"] = "high" if "high" in texto else ("medium" if "medium" in texto else "low")
-    return valores
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def buscar_eventos_myfxbook():
-    """Calendário público do Myfxbook (RSS): o campo Actual é preenchido logo após a divulgação."""
-    req = Request(URL_CALENDARIO_MYFXBOOK, headers={
-        "User-Agent": UA_NAVEGADOR, "Accept": "application/rss+xml, application/xml, text/xml, */*",
-        "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8", "Referer": "https://www.myfxbook.com/forex-economic-calendar",
-    })
-    with urlopen(req, timeout=12) as resposta:
-        conteudo = resposta.read()
-    feed = feedparser.parse(conteudo)
-    agora = datetime.now(timezone.utc)
-    eventos = []
-    for entrada in feed.entries:
-        titulo = _texto_limpo(entrada.get("title", ""))
-        pais_en = next((p for p in sorted(PAISES_MOEDAS_MYFXBOOK, key=len, reverse=True) if titulo.startswith(p + " ")), None)
-        if not pais_en:
-            continue  # ignora países fora das moedas acompanhadas (feriados locais etc.)
-        valores = _valores_descricao_myfxbook(entrada.get("description", "") or entrada.get("summary", ""))
-        segundos = re.search(r"(-?\d+)\s*seconds?", valores.get("falta", ""), re.I)
-        publicado = entrada.get("published_parsed") or entrada.get("updated_parsed")
-        if segundos:
-            # "Time left" = segundos até o evento (negativo = já divulgado): horário exato do evento.
-            horario_utc = agora + timedelta(seconds=int(segundos.group(1)))
-        elif publicado:
-            horario_utc = datetime(*publicado[:6], tzinfo=timezone.utc)
-        else:
-            continue
-        horario = horario_utc.astimezone(FUSO_BRASILIA)
-        # Arredonda para o minuto mais próximo (o feed é gerado alguns segundos antes).
-        horario = (horario + timedelta(seconds=30)).replace(second=0, microsecond=0)
-        impacto_raw = valores.get("impacto", "").lower()
-        impacto = "Alto" if "high" in impacto_raw else ("Médio" if "medium" in impacto_raw else "Baixo")
-        eventos.append({
-            "data": horario.date(), "horario": horario.strftime("%H:%M"),
-            "moeda": PAISES_MOEDAS_MYFXBOOK[pais_en], "pais": pais_en.upper(),
-            "nome": traduzir_evento(titulo[len(pais_en):].strip()), "impacto": impacto,
-            "atual": valores.get("atual") or "—", "projecao": valores.get("projecao") or "—",
-            "anterior": valores.get("anterior") or "—", "origem": "Myfxbook",
-        })
-    if not eventos:
-        raise ValueError("feed do Myfxbook vazio ou em formato inesperado")
-    return eventos
-
-
 def buscar_eventos_economicos_semana():
-    """Myfxbook como fonte principal; Forex Factory completa a semana e serve de reserva automática.
-    Retorna (eventos, texto_da_fonte)."""
-    erro_myfx = None
-    try:
-        principais = buscar_eventos_myfxbook()
-    except Exception as erro:
-        principais, erro_myfx = [], erro
-    try:
-        reserva = buscar_eventos_forexfactory()
-    except Exception:
-        reserva = []
-    if not principais and not reserva:
-        raise RuntimeError(f"Myfxbook e Forex Factory indisponíveis ({erro_myfx})")
-    if not principais:
-        return reserva, "Forex Factory (reserva automática: Myfxbook indisponível agora)"
-    ocupados = {(e["data"], e["horario"], e["moeda"]) for e in principais}
-    # Usa o Forex Factory só para horários que o Myfxbook não trouxe (mantém a semana completa).
-    complemento = [e for e in reserva if (e["data"], e["horario"], e["moeda"]) not in ocupados]
-    texto = "Myfxbook (resultados reais logo após a divulgação)"
-    if complemento:
-        texto += " + Forex Factory para os demais eventos da semana"
-    return principais + complemento, texto
+    """Agenda da semana pelo feed gratuito do Forex Factory. Retorna (eventos, texto_da_fonte)."""
+    return buscar_eventos_forexfactory(), "Forex Factory (agenda da semana)"
 
 
 def adicionar_eventos_brl():
@@ -1604,6 +1501,8 @@ def adicionar_eventos_brl():
 # ---------- Calendário interativo: explicações, comparação e notícias ----------
 import unicodedata
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
+from datetime import time as dt_time
 from concurrent.futures import ThreadPoolExecutor
 
 URL_GOOGLE_NEWS = "https://news.google.com/rss/search?q={consulta}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
@@ -1745,11 +1644,36 @@ def valor_numerico(texto):
         return None
 
 
+try:
+    FUSO_SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+except Exception:
+    FUSO_SAO_PAULO = FUSO_BRASILIA
+
+
+def evento_ja_passou(evento):
+    """True se a data/hora do evento (horário de Brasília) já passou."""
+    try:
+        hora, minuto = (int(x) for x in str(evento.get("horario", "23:59"))[:5].split(":"))
+    except ValueError:
+        hora, minuto = 23, 59
+    momento = datetime.combine(evento["data"], dt_time(hora, minuto), tzinfo=FUSO_SAO_PAULO)
+    return datetime.now(FUSO_SAO_PAULO) >= momento
+
+
+def link_resultado_oficial(evento):
+    """Busca no Google News pelo resultado oficial do evento na data da divulgação."""
+    nome = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", str(evento.get("nome", "")))).strip()
+    pais = PAISES_NOTICIAS.get(evento.get("moeda", ""), "")
+    data_txt = evento["data"].strftime("%d/%m/%Y") if hasattr(evento.get("data"), "strftime") else ""
+    consulta = " ".join(x for x in (nome, pais, "resultado", data_txt) if x)
+    return f"https://news.google.com/search?q={quote(consulta)}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+
+
 def comparar_resultado(evento):
     atual = valor_numerico(evento.get("atual"))
     projecao = valor_numerico(evento.get("projecao"))
     if atual is None:
-        return "aguardando"
+        return "divulgado" if evento_ja_passou(evento) else "aguardando"
     if projecao is None:
         return "sem_projecao"
     if abs(atual - projecao) < 1e-9:
@@ -1796,7 +1720,13 @@ def html_cabecalho_evento(evento, status, favoravel):
     atual = html.escape(str(evento.get("atual") or "—"))
     projecao = html.escape(str(evento.get("projecao") or "—"))
     anterior = html.escape(str(evento.get("anterior") or "—"))
-    valor_atual = "Aguardando" if status == "aguardando" else atual
+    if status == "aguardando":
+        valor_atual = "⏳ Aguardando"
+    elif status == "divulgado":
+        link = html.escape(link_resultado_oficial(evento), quote=True)
+        valor_atual = f'<a class="cal-link-divulgado" href="{link}" target="_blank" rel="noopener noreferrer">✅ Divulgado (ver resultado)</a>'
+    else:
+        valor_atual = atual
     return (
         '<div class="cal-card">'
         f'<span class="cal-card-hora">{html.escape(str(evento.get("horario", "—")))}</span>'
@@ -1821,6 +1751,7 @@ def html_resumo_numeros(evento, status, favoravel):
         "abaixo": ("▼ Abaixo da Projeção", "tag-abaixo"),
         "em_linha": ("● Em linha com a Projeção", "tag-neutra"),
         "aguardando": ("⏳ Aguardando Divulgação", "tag-aguardando"),
+        "divulgado": ("✅ Divulgado (ver resultado)", "tag-divulgado"),
         "sem_projecao": ("Divulgado · sem projeção para comparar", "tag-neutra"),
     }
     texto_tag, classe_tag = etiquetas[status]
@@ -1829,9 +1760,18 @@ def html_resumo_numeros(evento, status, favoravel):
     cartoes = ""
     for rotulo, chave, cor in (("Atual", "atual", cor_atual), ("Projeção", "projecao", "#E5E7EB"), ("Anterior", "anterior", "#9CA3AF")):
         valor = html.escape(str(evento.get(chave) or "—"))
+        if chave == "atual" and status == "divulgado":
+            valor = "✅ Divulgado"
+        elif chave == "atual" and status == "aguardando":
+            valor = "⏳"
         cartoes += f'<div class="cal-num"><div class="cal-num-rotulo">{rotulo}</div><div class="cal-num-valor" style="color:{cor}">{valor}</div></div>'
     origem = html.escape(str(evento.get("origem", "Forex Factory")))
-    return f'<div class="cal-nums">{cartoes}</div><div class="cal-tags"><span class="cal-tag {classe_tag}">{texto_tag}</span><span class="cal-fonte">Fonte: {origem}</span></div>'
+    if status == "divulgado":
+        link = html.escape(link_resultado_oficial(evento), quote=True)
+        etiqueta = f'<a class="cal-tag {classe_tag}" href="{link}" target="_blank" rel="noopener noreferrer">{texto_tag} ↗</a>'
+    else:
+        etiqueta = f'<span class="cal-tag {classe_tag}">{texto_tag}</span>'
+    return f'<div class="cal-nums">{cartoes}</div><div class="cal-tags">{etiqueta}<span class="cal-fonte">Fonte: {origem}</span></div>'
 
 
 def html_explicacao(explic, status):
@@ -1947,25 +1887,47 @@ def _baixar_texto(url, timeout=10):
         return resposta.read().decode("utf-8", errors="replace")
 
 
+def _sgs(codigo, url_extra):
+    url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados{url_extra}"
+    dados = json.loads(_baixar_texto(url, timeout=12))
+    return [(str(d.get("data", "")), float(str(d["valor"]).replace(",", "."))) for d in dados if d.get("valor") not in (None, "")]
+
+
+def _indicador_vazio():
+    return {"atual": None, "anterior": None, "data": "", "data_anterior": "", "ok": False}
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def buscar_dados_oficiais_bcb():
-    """Últimos valores divulgados no SGS do Banco Central (gratuito, sem chave).
+    """API aberta SGS do Banco Central (sem chave): valor atual, anterior e data de referência.
     432 = Meta Selic · 433 = IPCA mensal · 13522 = IPCA 12 meses · 189 = IGP-M mensal."""
-    series = {"selic": "432", "ipca_mes": "433", "ipca_12m": "13522", "igpm": "189"}
     saida = {}
-    for chave, codigo in series.items():
-        url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados/ultimos/1?formato=json"
+    # Meta Selic é diária e só muda nas reuniões do Copom: o "anterior" é a meta antes da última mudança.
+    try:
+        inicio = (date.today() - timedelta(days=1500)).strftime("%d/%m/%Y")
+        pontos = _sgs("432", f"?formato=json&dataInicial={inicio}")
+        data_atual, atual = pontos[-1]
+        anterior, data_ant = None, ""
+        for i in range(len(pontos) - 1, 0, -1):
+            if pontos[i - 1][1] != atual:
+                anterior, data_ant = pontos[i - 1][1], pontos[i - 1][0]
+                data_atual = pontos[i][0]  # data em que a meta atual passou a valer
+                break
+        saida["selic"] = {"atual": atual, "anterior": anterior, "data": data_atual, "data_anterior": data_ant, "ok": True}
+    except Exception:
+        saida["selic"] = _indicador_vazio()
+    for chave, codigo in (("ipca_mes", "433"), ("ipca_12m", "13522"), ("igpm", "189")):
         try:
-            dados = json.loads(_baixar_texto(url))
-            valor = float(str(dados[-1]["valor"]).replace(",", "."))
-            saida[chave] = {"valor": valor, "data": str(dados[-1].get("data", "")), "ok": True}
+            pontos = _sgs(codigo, "/ultimos/2?formato=json")
+            (data_ant, anterior), (data_atual, atual) = pontos[-2], pontos[-1]
+            saida[chave] = {"atual": atual, "anterior": anterior, "data": data_atual, "data_anterior": data_ant, "ok": True}
         except Exception:
-            saida[chave] = {"valor": None, "data": "", "ok": False}
+            saida[chave] = _indicador_vazio()
     return saida
 
 
 def _serie_fred(codigo, dias):
-    """Lê o CSV público do FRED (St. Louis Fed) sem chave. Retorna lista [(data, valor)]."""
+    """CSV aberto do FRED (St. Louis Fed), sem chave. Retorna [(data, valor)] só com linhas válidas."""
     inicio = (date.today() - timedelta(days=dias)).isoformat()
     texto = _baixar_texto(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={codigo}&cosd={inicio}", timeout=12)
     pontos = []
@@ -1976,57 +1938,67 @@ def _serie_fred(codigo, dias):
         try:
             pontos.append((partes[0].strip(), float(partes[1])))
         except ValueError:
-            continue  # o FRED usa "." para dias sem valor
-    if not pontos:
-        raise ValueError(f"série {codigo} sem dados")
+            continue  # o FRED usa "." em dias sem valor
+    if len(pontos) < 2:
+        raise ValueError(f"série {codigo} sem dados suficientes")
     return pontos
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def buscar_dados_oficiais_fred():
-    """Juros do Fed (DFF), CPI anual (CPIAUCSL) e Desemprego (UNRATE) direto do FRED."""
+    """Juros do Fed (DFF), Desemprego (UNRATE) e Payroll (PAYEMS) — duas últimas linhas do CSV."""
     saida = {}
+    for chave, codigo, dias in (("fed", "DFF", 30), ("desemprego", "UNRATE", 200)):
+        try:
+            (data_ant, anterior), (data_atual, atual) = _serie_fred(codigo, dias)[-2:]
+            saida[chave] = {"atual": atual, "anterior": anterior, "data": data_atual, "data_anterior": data_ant, "ok": True}
+        except Exception:
+            saida[chave] = _indicador_vazio()
     try:
-        data, valor = _serie_fred("DFF", 20)[-1]
-        saida["fed"] = {"valor": valor, "data": data, "ok": True}
+        # PAYEMS é o total de empregos (em milhares); o Payroll divulgado é a variação mensal.
+        pontos = _serie_fred("PAYEMS", 200)[-3:]
+        if len(pontos) < 3:
+            raise ValueError("PAYEMS com menos de 3 meses")
+        (d0, v0), (d1, v1), (d2, v2) = pontos
+        saida["payroll"] = {"atual": v2 - v1, "anterior": v1 - v0, "data": d2, "data_anterior": d1, "ok": True}
     except Exception:
-        saida["fed"] = {"valor": None, "data": "", "ok": False}
-    try:
-        pontos = _serie_fred("CPIAUCSL", 500)
-        data, ultimo = pontos[-1]
-        ano, mes = int(data[:4]), int(data[5:7])
-        alvo = f"{ano - 1:04d}-{mes:02d}"
-        base = next(v for d, v in pontos if d.startswith(alvo))
-        saida["cpi"] = {"valor": (ultimo / base - 1) * 100, "data": data, "ok": True}
-    except Exception:
-        saida["cpi"] = {"valor": None, "data": "", "ok": False}
-    try:
-        data, valor = _serie_fred("UNRATE", 120)[-1]
-        saida["desemprego"] = {"valor": valor, "data": data, "ok": True}
-    except Exception:
-        saida["desemprego"] = {"valor": None, "data": "", "ok": False}
+        saida["payroll"] = _indicador_vazio()
     return saida
 
 
 def _data_ref(texto):
-    """Converte AAAA-MM-DD (FRED) para DD/MM/AAAA; o BCB já vem em DD/MM/AAAA."""
+    """AAAA-MM-DD (FRED) vira DD/MM/AAAA; o BCB já vem em DD/MM/AAAA."""
     if re.match(r"^\d{4}-\d{2}-\d{2}$", texto or ""):
         a, m, d = texto.split("-")
         return f"{d}/{m}/{a}"
-    return texto
+    return texto or "—"
+
+
+def _fmt_indicador(valor, unidade):
+    if valor is None:
+        return "N/D"
+    if unidade == "mil vagas":
+        return f"{'+' if valor > 0 else ''}{num_br(valor, 0)} mil"
+    return num_br(valor) + unidade
 
 
 def _cartoes_oficiais(itens):
     partes = ['<div class="ofi-painel">']
     for rotulo, item, unidade, fonte in itens:
-        if item["valor"] is not None:
-            valor, unid = num_br(item["valor"]), unidade
-            info = f"{fonte} · ref. {_data_ref(item['data'])}"
+        if item["atual"] is not None:
+            atual = _fmt_indicador(item["atual"], unidade)
+            anterior = _fmt_indicador(item["anterior"], unidade) if item["anterior"] is not None else "—"
+            info = f"{fonte} · atualizado em {_data_ref(item['data'])}"
+            cor = "#FFFFFF"
+            if item["anterior"] is not None and item["atual"] != item["anterior"]:
+                seta = "▲" if item["atual"] > item["anterior"] else "▼"
+                anterior = f"{anterior} <span class='ofi-seta'>{seta}</span>"
         else:
-            valor, unid, info = "N/D", "", f"{fonte} · fonte indisponível agora"
+            atual, anterior, info, cor = "N/D", "—", f"{fonte} · fonte indisponível agora", "#94A3B8"
         partes.append(
             f'<div class="ofi-card"><div class="ofi-rotulo">{html.escape(rotulo)}</div>'
-            f'<div class="ofi-valor">{valor}<small>{unid}</small></div>'
+            f'<div class="ofi-valor" style="color:{cor}">{html.escape(atual)}</div>'
+            f'<div class="ofi-ant">Anterior: <b>{anterior}</b></div>'
             f'<div class="ofi-info">{html.escape(info)}</div></div>'
         )
     partes.append("</div>")
@@ -2039,11 +2011,13 @@ def painel_dados_oficiais():
 .ofi-painel{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 12px}
 .ofi-card{background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:10px;padding:12px 14px}
 .ofi-rotulo{color:#00E676;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
-.ofi-valor{color:#FFFFFF;font-size:24px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
-.ofi-valor small{font-size:13px;color:#94A3B8;font-weight:600;margin-left:4px}
-.ofi-info{color:#94A3B8;font-size:12px;margin-top:3px}
+.ofi-valor{font-size:24px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+.ofi-ant{color:#CBD5E1;font-size:13px;margin-top:2px;font-variant-numeric:tabular-nums}
+.ofi-ant b{color:#E2E8F0}
+.ofi-seta{color:#94A3B8;font-size:11px}
+.ofi-info{color:#64748B;font-size:11px;margin-top:4px}
 </style>"""
-    titulo_secao("Painel Oficial em Tempo Real")
+    titulo_secao("Indicadores Macroeconômicos Oficiais")
     with st.spinner("Buscando dados oficiais..."):
         br = buscar_dados_oficiais_bcb()
         eua = buscar_dados_oficiais_fred()
@@ -2055,18 +2029,18 @@ def painel_dados_oficiais():
     ])
     estados_unidos = _cartoes_oficiais([
         ("Juros do Fed", eua["fed"], "% a.a.", "FRED · DFF"),
-        ("Inflação CPI anual", eua["cpi"], "%", "FRED · CPIAUCSL"),
         ("Desemprego", eua["desemprego"], "%", "FRED · UNRATE"),
+        ("Payroll", eua["payroll"], "mil vagas", "FRED · PAYEMS"),
     ])
     st.markdown(css + '<div class="ofi-pais">🇧🇷 Brasil · Banco Central</div>' + brasil
                 + '<div class="ofi-pais">🇺🇸 EUA · Federal Reserve (FRED)</div>' + estados_unidos,
                 unsafe_allow_html=True)
-    st.caption("Últimos valores oficiais já divulgados. Juros do Fed = taxa efetiva diária (DFF); CPI = variação em 12 meses calculada a partir do índice CPIAUCSL. Atualização automática a cada 30 minutos.")
+    st.caption("Valores oficiais já divulgados. Meta Selic: anterior = meta antes da última decisão do Copom, data = início da vigência. "
+               "Juros do Fed = taxa efetiva diária (DFF). Payroll = vagas criadas no mês (variação do PAYEMS). Atualização a cada 30 minutos.")
 
 
 def limpar_cache_calendario():
-    for funcao in (buscar_eventos_myfxbook, buscar_eventos_forexfactory,
-                   buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred):
+    for funcao in (buscar_eventos_forexfactory, buscar_dados_oficiais_bcb, buscar_dados_oficiais_fred):
         funcao.clear()
     st.session_state.pop("cal_noticias_cache", None)
 
@@ -2099,6 +2073,9 @@ def aba_calendario():
 .tag-acima{color:#00E676;background:rgba(0,230,118,.10);border-color:rgba(0,230,118,.35)}
 .tag-abaixo{color:#FF5252;background:rgba(255,82,82,.10);border-color:rgba(255,82,82,.35)}
 .tag-aguardando{color:#FACC15;background:rgba(250,204,21,.10);border-color:rgba(250,204,21,.35)}
+.tag-divulgado{color:#00E676!important;background:rgba(0,230,118,.08);border-color:rgba(0,230,118,.45);text-decoration:none!important}
+.cal-link-divulgado{color:#00E676!important;text-decoration:none!important;font-weight:800}
+.cal-link-divulgado:hover,.tag-divulgado:hover{text-decoration:underline!important}
 .tag-neutra{color:#CBD5E1;background:rgba(148,163,184,.10);border-color:rgba(148,163,184,.30)}
 .cal-fonte{font-size:11px;color:#64748B}
 .cal-bloco{background:#0F172A;border:1px solid #1E293B;border-radius:10px;padding:14px 16px;color:#D1D5DB;font-size:14px;line-height:1.55}
@@ -2123,7 +2100,7 @@ def aba_calendario():
     adicionar_eventos_brl()
     try:
         eventos, fonte_eventos = buscar_eventos_economicos_semana()
-        st.caption(f"Fonte dos eventos: {fonte_eventos} · Notícias: Google News · Atualização automática a cada 5 minutos.")
+        st.caption(f"Fonte da agenda: {fonte_eventos} · Resultados: Google News · Atualização automática a cada 5 minutos.")
     except Exception as erro:
         eventos = []
         st.warning(f"Não foi possível atualizar os feeds do calendário agora. Exibindo eventos BRL cadastrados, se houver. Detalhe: {erro}")
@@ -2167,7 +2144,7 @@ def aba_calendario():
                 rotulo = dias_pt.get(nome_dia, nome_dia) + "," + data_txt
             titulo_secao(rotulo)
         renderizar_evento_interativo(evento, indice, noticias_prontas, carregar_auto)
-    st.caption(f"{len(eventos)} evento(s) exibido(s). Valor atual em verde: favorável à moeda do país · em vermelho: desfavorável. Valores dependem da disponibilidade no feed.")
+    st.caption(f"{len(eventos)} evento(s) exibido(s). Valor atual em verde: favorável à moeda do país · em vermelho: desfavorável. ⏳ Aguardando = evento futuro · ✅ Divulgado = já aconteceu; toque para abrir o resultado oficial no Google News.")
 
 
 def main():
