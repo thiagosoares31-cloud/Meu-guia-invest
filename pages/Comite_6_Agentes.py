@@ -7,39 +7,36 @@ st.set_page_config(page_title="Comitê de Análise", page_icon="📈", layout="w
 
 st.markdown("""
 <style>
-    .header-terminal {
-        background: linear-gradient(90deg, #0E1117 0%, #161B22 100%);
-        border-left: 4px solid #00C805;
-        padding: 16px 20px;
-        border-radius: 6px;
-        margin-bottom: 20px;
-    }
-    .header-terminal h2 {
-        margin: 0;
-        font-size: 1.5rem;
-        font-weight: 700;
-        color: #F0F6FC;
-        letter-spacing: -0.5px;
-    }
-    .header-terminal p {
-        margin: 4px 0 0 0;
-        font-size: 0.88rem;
-        color: #8B949E;
-    }
-    .badge-mesa {
-        display: inline-block;
-        background-color: rgba(0, 200, 5, 0.12);
-        color: #00C805;
-        font-size: 0.72rem;
-        font-weight: 600;
-        padding: 2px 8px;
-        border-radius: 4px;
-        margin-bottom: 6px;
-        text-transform: uppercase;
-        letter-spacing: 0.8px;
-    }
+.header-terminal {
+    background: linear-gradient(90deg, #0E1117 0%, #161B22 100%);
+    border-left: 4px solid #00C805;
+    padding: 16px 20px;
+    border-radius: 6px;
+    margin-bottom: 20px;
+}
+.header-terminal h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #F0F6FC;
+}
+.header-terminal p {
+    margin: 4px 0 0 0;
+    font-size: 0.88rem;
+    color: #8B949E;
+}
+.badge-mesa {
+    display: inline-block;
+    background-color: rgba(0, 200, 5, 0.12);
+    color: #00C805;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 4px;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+}
 </style>
-
 <div class="header-terminal">
     <div class="badge-mesa">Mesa de Análise Multiagente</div>
     <h2>Comitê de Decisão & Risco</h2>
@@ -65,7 +62,7 @@ with st.sidebar:
     api_key_ativa = chave_reserva if chave_reserva else chave_padrao
     modelo_escolhido = st.selectbox("Motor de IA", ["gemini-2.5-flash", "gemini-3.5-flash"], index=0)
     st.divider()
-    st.caption("**Padrão de Tickers:**\n• B3: `VALE3`, `PETR4`, `BBAS3`\n• Forex: `EURUSD=X`, `USDBRL=X`\n• Commodities/Índices: `GC=F`, `^BVSP`")
+    st.caption("**Padrão de Tickers:**\n• B3: `VALE3`, `PETR4`\n• Forex: `EURUSD=X`, `USDBRL=X`\n• Ouro/Índices: `GC=F`, `^BVSP`")
     if st.button("Nova Análise / Limpar", use_container_width=True):
         st.session_state.ata_reuniao = None
         st.session_state.mensagens_chat = []
@@ -132,9 +129,10 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
     except Exception as e:
         erro_str = str(e)
         if "429" in erro_str or "RESOURCE_EXHAUSTED" in erro_str:
-            return None, "Limite de requisições da API atingido (Erro 429). Aguarde 1 minuto ou insira uma Chave Reserva no menu lateral."
+            return None, "Limite da API atingido (Erro 429). Aguarde 1 minuto ou use uma Chave Reserva no menu lateral."
         return None, f"Erro na API: {erro_str}"
-        with st.container(border=True):
+
+with st.container(border=True):
     modo = st.radio(
         "Perfil da Operação",
         [
@@ -143,7 +141,6 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
         ],
         horizontal=True
     )
-
     col1, col2 = st.columns([1, 2])
     with col1:
         ativo = st.text_input("Ticker do Ativo", placeholder="Ex: VALE3, EURUSD=X")
@@ -159,7 +156,6 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
             else:
                 st.warning("Informe o ticker primeiro.")
         direcao = st.selectbox("Direção Avaliada", ["Compra (Long)", "Venda (Short)", "Neutra / Diagnóstico"])
-
     with col2:
         contexto = st.text_area(
             "Dossiê de Mercado (Automático ou Editável)",
@@ -167,160 +163,62 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
             height=155,
             placeholder="Clique em 'Carregar Cotação e Indicadores' ou insira o cenário atual..."
         )
-
     if st.session_state.metricas_ativo:
         m = st.session_state.metricas_ativo
         c1, c2, c3 = st.columns(3)
         c1.metric(label=m["ticker"], value=m["preco"], delta=m["var"])
         c2.metric(label="P/L Atual", value=m["pl"])
         c3.metric(label="Status", value="Dados Sincronizados")
-
     iniciar = st.button("Executar Análise do Comitê", type="primary", use_container_width=True)
 
 if iniciar:
     if not api_key_ativa or not ativo or not contexto:
         st.warning("Verifique a chave da API, o ticker e o dossiê de mercado.")
         st.stop()
-
     st.session_state.mensagens_chat = []
     client = genai.Client(api_key=api_key_ativa)
     entrada = f"Ativo: {ativo}\nViés: {direcao}\nContexto:\n{contexto}"
-
     if "Day Trade" in modo:
         with st.spinner("Processando mesa de decisão rápida..."):
-            sys_dt = """
-            Você é um comitê institucional de 6 especialistas em Day Trade. Use linguagem limpa, técnica e sem emojis.
-            Estruture exatamente nestas 6 seções:
-
-            #### 1. Mesa Macroeconômica
-            Avalie DXY, juros, liquidez e impacto imediato no ativo.
-
-            #### 2. Mesa de Fluxo & Calendário
-            Aponte riscos de eventos econômicos hoje e volatilidade esperada.
-
-            #### 3. Mesa Técnica (Price Action)
-            Analise estrutura de preço, médias móveis, suportes, resistências e gatilho.
-
-            #### 4. Contraponto Crítico (Advogado do Diabo)
-            Sua única missão é apontar falhas na tese, armadilhas de liquidez, divergências e motivos para a operação dar errado.
-
-            #### 5. Gestão de Risco
-            Defina ponto técnico de invalidação (Stop Loss), relação risco/retorno e alerta de exposição.
-
-            #### 6. Veredito do Gestor
-            Pese os argumentos contra os alertas do Contraponto Crítico e conclua: EXECUTAR, AGUARDAR CONFIRMAÇÃO ou ABORTAR.
-            """
+            sys_dt = """Você é um comitê institucional de 6 especialistas em Day Trade. Use linguagem limpa, técnica e sem emojis. Estruture exatamente nestas 6 seções:
+#### 1. Mesa Macroeconômica
+Avalie DXY, juros, liquidez e impacto imediato no ativo.
+#### 2. Mesa de Fluxo & Calendário
+Aponte riscos de eventos econômicos hoje e volatilidade esperada.
+#### 3. Mesa Técnica (Price Action)
+Analise estrutura de preço, médias móveis, suportes, resistências e gatilho.
+#### 4. Contraponto Crítico (Advogado do Diabo)
+Sua única missão é apontar falhas na tese, armadilhas de liquidez, divergências e motivos para a operação dar errado.
+#### 5. Gestão de Risco
+Defina ponto técnico de invalidação (Stop Loss), relação risco/retorno e alerta de exposição.
+#### 6. Veredito do Gestor
+Pese os argumentos contra os alertas do Contraponto Crítico e conclua: EXECUTAR, AGUARDAR CONFIRMAÇÃO ou ABORTAR."""
             res, err = chamar_gemini(client, sys_dt, entrada, 0.2)
             if err:
                 st.error(err)
                 st.stop()
             st.session_state.ata_reuniao = f"DADOS:\n{entrada}\n\nPARECER:\n{res}"
             st.session_state.relatorios_individuais = {"modo": "rapido", "texto": res}
-
     else:
         barra = st.progress(0)
         with st.status("Executando rodadas independentes do comitê...", expanded=True) as status:
             st.write("1/6 — Analisando cenário macroeconômico...")
             r_macro, err = chamar_gemini(client, "Você é o Economista-Chefe (juros, câmbio, ciclo). Responda de forma limpa, institucional e sem emojis.", entrada)
-            if err: st.error(err); st.stop()
+            if err:
+                st.error(err)
+                st.stop()
             barra.progress(16)
-
             st.write("2/6 — Auditando fundamentos e múltiplos...")
             r_fund, err = chamar_gemini(client, "Você é o Analista Fundamentalista (P/L, LPA, VPA, dividendos, caixa, qualidade). Responda de forma limpa, institucional e sem emojis.", entrada)
-            if err: st.error(err); st.stop()
+            if err:
+                st.error(err)
+                st.stop()
             barra.progress(33)
-
             st.write("3/6 — Mapeando estrutura técnica...")
             r_tec, err = chamar_gemini(client, "Você é o Analista Técnico de prazos maiores (tendência, médias, suportes). Responda de forma limpa, institucional e sem emojis.", entrada)
-            if err: st.error(err); st.stop()
+            if err:
+                st.error(err)
+                st.stop()
             barra.progress(50)
-
             ata_3 = f"{entrada}\n\nMACRO:\n{r_macro}\n\nFUNDAMENTALISTA:\n{r_fund}\n\nTÉCNICO:\n{r_tec}"
             st.write("4/6 — Aplicando contraponto crítico (Advogado do Diabo)...")
-            r_diabo, err = chamar_gemini(client, "Você é o Advogado do Diabo (Analista Cético). Critique os relatórios anteriores, aponte vieses otimistas, riscos ocultos e cenários de falha. Seja técnico e direto, sem emojis.", ata_3, 0.4)
-            if err: st.error(err); st.stop()
-            barra.progress(66)
-
-            ata_4 = f"{ata_3}\n\nCONTRAPONTO CRÍTICO:\n{r_diabo}"
-            st.write("5/6 — Calculando parâmetros de risco...")
-            r_risco, err = chamar_gemini(client, "Você é o Gestor de Risco. Defina alocação, stop e proteção frente às críticas do Contraponto Crítico. Sem emojis.", ata_4)
-            if err: st.error(err); st.stop()
-            barra.progress(83)
-
-            ata_5 = f"{ata_4}\n\nRISCO:\n{r_risco}"
-            st.write("6/6 — Consolidando veredito executivo...")
-            r_decisor, err = chamar_gemini(client, "Você é o Gestor Chefe. Sintetize o debate, responda ao Contraponto Crítico e emita o veredito final (APROVADA, APROVADA COM RESSALVAS ou REPROVADA). Sem emojis.", ata_5)
-            if err: st.error(err); st.stop()
-            barra.progress(100)
-            status.update(label="Parecer consolidado com sucesso.", state="complete")
-
-        st.session_state.ata_reuniao = f"{ata_5}\n\nVEREDITO:\n{r_decisor}"
-        st.session_state.relatorios_individuais = {
-            "modo": "completo",
-            "decisor": r_decisor,
-            "diabo": r_diabo,
-            "risco": r_risco,
-            "fund": r_fund,
-            "macro": r_macro,
-            "tec": r_tec
-        }
-
-if st.session_state.relatorios_individuais:
-    dados = st.session_state.relatorios_individuais
-    if dados["modo"] == "rapido":
-        with st.container(border=True):
-            st.markdown(dados["texto"])
-    else:
-        st.markdown("### Veredito Executivo")
-        with st.container(border=True):
-            st.markdown(dados["decisor"])
-        aba1, aba2, aba3, aba4, aba5 = st.tabs([
-            "Contraponto (Adv. Diabo)",
-            "Gestão de Risco",
-            "Fundamentalista",
-            "Macroeconômico",
-            "Técnico"
-        ])
-        with aba1: st.markdown(dados["diabo"])
-        with aba2: st.markdown(dados["risco"])
-        with aba3: st.markdown(dados["fund"])
-        with aba4: st.markdown(dados["macro"])
-        with aba5: st.markdown(dados["tec"])
-
-    st.divider()
-    st.markdown("### Mesa Redonda com os Especialistas")
-    st.caption("Questione o comitê ou direcione sua pergunta (ex: 'Advogado do Diabo, qual o principal risco?' ou 'Risco, qual o stop ideal?').")
-
-    for msg in st.session_state.mensagens_chat:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-
-    pergunta_usuario = st.chat_input("Envie sua pergunta para a mesa...")
-    if pergunta_usuario:
-        st.session_state.mensagens_chat.append({"role": "user", "content": pergunta_usuario})
-        with st.chat_message("user"):
-            st.markdown(pergunta_usuario)
-
-        with st.chat_message("assistant"):
-            with st.spinner("Consultando especialistas..."):
-                client = genai.Client(api_key=api_key_ativa)
-                historico_txt = "\n".join([f"{m['role'].upper()}: {m['content']}" for m in st.session_state.mensagens_chat[-6:]])
-                prompt_mesa = f"""
-                Você representa uma mesa institucional de 6 especialistas (Macro, Fundamentalista, Técnico, Advogado do Diabo, Gestão de Risco e Gestor Decisor).
-                Ata da reunião:
-                {st.session_state.ata_reuniao}
-
-                Histórico recente:
-                {historico_txt}
-
-                Responda à última pergunta do investidor de forma limpa, profissional e sem emojis.
-                - Se o investidor citar um especialista específico, responda apenas como ele (iniciando com **[Nome do Especialista]:**).
-                - Se for uma pergunta aberta, faça 2 ou 3 especialistas relevantes debaterem de forma objetiva.
-                """
-                resposta_chat, err = chamar_gemini(client, prompt_mesa, pergunta_usuario, temperatura=0.4)
-                if err:
-                    st.error(err)
-                else:
-                    st.markdown(resposta_chat)
-                    st.session_state.mensagens_chat.append({"role": "assistant", "content": resposta_chat})
-
