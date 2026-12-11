@@ -171,9 +171,9 @@ with st.container(border=True):
             placeholder="Clique em 'Carregar Cotação e Indicadores' ou insira o cenário atual..."
         )
         if st.session_state.metricas_ativo:
-        m = st.session_state.metricas_ativo
-        cor_var = "#00E676" if "+" in m["var"] else "#FF5252"
-        st.markdown(f"""
+    m = st.session_state.metricas_ativo
+    cor_var = "#00E676" if "+" in m["var"] else "#FF5252"
+    st.markdown(f"""
         <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px 0;">
             <div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid {cor_var}; border-radius: 8px; padding: 10px;">
                 <div style="color: #94A3B8; font-size: 10px; text-transform: uppercase;">{m['ticker']}</div>
