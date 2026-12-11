@@ -949,9 +949,10 @@ def gerar_parecer_macro():
 		"Dólar/Real (USD/BRL)": "USDBRL=X",
 		"Euro/Dólar (EUR/USD)": "EURUSD=X",
 		"Dólar/Iene (USD/JPY)": "USDJPY=X",
-		"Juros EUA 10 Anos": "^TNX",
+		"Juros EUA 10 Anos (Treasury)": "^TNX",
 		"S&P 500": "^GSPC",
-		"Ouro": "GC=F",
+		"Nasdaq 100": "^NDX",
+		"Ouro (Gold)": "GC=F",
 		"Petróleo Brent": "BZ=F",
 	}
 	resumo_mercado = list()
@@ -962,7 +963,7 @@ def gerar_parecer_macro():
 				atual = hist["Close"].iloc[-1]
 				anterior = hist["Close"].iloc[-2]
 				var = (atual / anterior - 1) * 100
-				resumo_mercado.append(f"- {nome}: {atual:.4f} ({var:+.2f}%)")
+				resumo_mercado.append(f"- {nome}: {atual:.2f} ({var:+.2f}%)")
 		except Exception:
 			continue
 
@@ -974,21 +975,22 @@ def gerar_parecer_macro():
 		pass
 
 	prompt = (
-		"Você é um analista macroeconômico sênior focado em Day Trade (Forex, Dólar e Índices).\n"
+		"Você é um analista macroeconômico sênior focado em Day Trade (Forex, Índices Americanos e Commodities).\n"
 		"Analise o cenário de hoje com base nos dados reais coletados agora:\n\n"
 		"COTAÇÕES E VARIAÇÕES DO DIA:\n"
 		+ "\n".join(resumo_mercado)
 		+ "\n\nMANCHETES RECENTES DO MERCADO:\n"
 		+ "\n".join(manchetes)
-		+ "\n\nMonte um parecer objetivo, direto e escaneável em português com:\n"
-		"1. **Clima do Mercado (Risk-On ou Risk-Off):** O que está movendo o dinheiro hoje (força do dólar, juros americanos, commodities).\n"
-		"2. **Direção das Moedas (Forex & Dólar):** Viés de curto prazo para USD (DXY), EUR/USD, USD/JPY e USD/BRL.\n"
-		"3. **Pontos de Atenção / Riscos:** O que pode gerar volatilidade brusca ou reversão hoje.\n"
-		"4. **Resumo Prático para Operar:** Em 2 frases curtas, qual postura faz mais sentido hoje.\n"
+		+ "\n\nMonte um parecer objetivo, direto e escaneável em português do Brasil com:\n"
+		"1. **Clima do Mercado (Risk-On ou Risk-Off):** O que está movendo o dinheiro hoje (força do dólar, juros americanos de 10 anos, apetite ao risco).\n"
+		"2. **Direção das Moedas (Forex & Dólar):** Viés de curto prazo para DXY, EUR/USD, USD/JPY e USD/BRL.\n"
+		"3. **Índices Americanos (S&P 500 e Nasdaq) & Ouro:** Como os juros e o cenário afetam o S&P 500, as ações de tecnologia no Nasdaq e o Ouro hoje.\n"
+		"4. **Pontos de Atenção / Riscos:** O que pode gerar volatilidade brusca ou reversão.\n"
+		"5. **Plano Prático para Operar Hoje:** Em tópicos diretos, qual postura faz mais sentido para Forex, S&P 500, Nasdaq e Ouro (ex: priorizar compras em recuos, vendas em repiques ou aguardar definição).\n"
 		"Escreva 100% em português do Brasil (nunca use palavras em chinês ou outros idiomas), seja direto, sem enrolação, usando tópicos curtos."
 	)
 
-	base = "https://generativelanguage.googleapis.com/v1beta/models/"
+	base = "https://" + "https://googleapis.com"
 	url = base + "gemini-3.5-flash-lite:generateContent?key=" + api_key
 	payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
@@ -1000,7 +1002,7 @@ def gerar_parecer_macro():
 	dados_resp = resp.json()
 	texto_parecer = dados_resp["candidates"][0]["content"]["parts"][0]["text"]
 	st.session_state["parecer_macro_atual"] = texto_parecer
-
+  
 
 
 
