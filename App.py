@@ -1090,7 +1090,7 @@ def aba_daytrade(tickers):
 	quantidade = min(por_risco, por_capital)
 	if por_capital < por_risco:
 		st.info("A quantidade foi limitada pelo capital disponível.")
-	    st.markdown(f"""
+    st.markdown(f"""
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0;">
         <div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 8px; padding: 12px;">
             <div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Quantidade</div>
