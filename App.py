@@ -985,7 +985,7 @@ def gerar_parecer_macro():
 		"2. **Direção das Moedas (Forex & Dólar):** Viés de curto prazo para USD (DXY), EUR/USD, USD/JPY e USD/BRL.\n"
 		"3. **Pontos de Atenção / Riscos:** O que pode gerar volatilidade brusca ou reversão hoje.\n"
 		"4. **Resumo Prático para Operar:** Em 2 frases curtas, qual postura faz mais sentido hoje.\n"
-		"Seja direto, sem enrolação, usando tópicos curtos."
+		"Escreva 100% em português do Brasil (nunca use palavras em chinês ou outros idiomas), seja direto, sem enrolação, usando tópicos curtos."
 	)
 
 	base = "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -1007,14 +1007,50 @@ def gerar_parecer_macro():
 
 def aba_daytrade(tickers):
 	titulo_secao("Copiloto Macroeconômico (IA)")
+	st.markdown("""
+	<style>
+	div[data-testid="stButton"] > button[kind="primary"] {
+		background-color: #00E676 !important;
+		color: #09090B !important;
+		border: none !important;
+		font-weight: 800 !important;
+		letter-spacing: 0.03em;
+		box-shadow: 0 0 14px rgba(0, 230, 118, 0.35);
+	}
+	div[data-testid="stButton"] > button[kind="primary"]:hover {
+		background-color: #00C853 !important;
+		color: #09090B !important;
+	}
+	.caixa-parecer {
+		background: #0F172A;
+		border: 1px solid #1E293B;
+		border-top: 3px solid #00E676;
+		border-radius: 10px;
+		padding: 16px 18px;
+		color: #E4E4E7;
+		margin-top: 10px;
+		margin-bottom: 14px;
+		line-height: 1.55;
+	}
+	.caixa-parecer h1, .caixa-parecer h2, .caixa-parecer h3 {
+		color: #00E676 !important;
+		font-size: 1.05rem !important;
+		margin-top: 14px !important;
+		margin-bottom: 6px !important;
+	}
+	.caixa-parecer strong { color: #FAFAFA; }
+	</style>
+	""", unsafe_allow_html=True)
+
 	if st.button("🧠 Gerar Parecer Macro do Dia", type="primary", use_container_width=True):
 		with st.spinner("Lendo dólar, juros, commodities e notícias..."):
 			try:
 				gerar_parecer_macro()
 			except Exception as e:
 				st.error(f"Falha ao gerar parecer: {e}")
+
 	if "parecer_macro_atual" in st.session_state:
-		st.info(st.session_state["parecer_macro_atual"])
+		st.markdown(f'<div class="caixa-parecer">\n\n{st.session_state["parecer_macro_atual"]}\n\n</div>', unsafe_allow_html=True)
 
 
 
