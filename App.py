@@ -1090,14 +1090,28 @@ def aba_daytrade(tickers):
 	quantidade = min(por_risco, por_capital)
 	if por_capital < por_risco:
 		st.info("A quantidade foi limitada pelo capital disponível.")
-	m1, m2, m3 = st.columns(3)
-	m1.metric("Quantidade de ações", quantidade)
-	m2.metric("Valor da posição", brl(quantidade * entrada))
-	m3.metric("Perda no stop", brl(quantidade * distancia))
-	g1, g2 = st.columns(2)
-	for coluna, multiplo in [(g1, 2), (g2, 3)]:
-		coluna.metric(f"Alvo {multiplo}:1", brl(entrada + multiplo * distancia))
-		coluna.caption(f"Ganho bruto: {brl(quantidade * distancia * multiplo)}")
+	    st.markdown(f"""
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0;">
+        <div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 8px; padding: 12px;">
+            <div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Quantidade</div>
+            <div style="color: #FAFAFA; font-size: 18px; font-weight: 800; margin-top: 2px;">{quantidade} ações</div>
+        </div>
+        <div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 12px;">
+            <div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Valor da Posição</div>
+            <div style="color: #FAFAFA; font-size: 18px; font-weight: 800; margin-top: 2px;">{brl(quantidade * entrada)}</div>
+        </div>
+        <div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #FF5252; border-radius: 8px; padding: 12px;">
+            <div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Perda no Stop</div>
+            <div style="color: #FF5252; font-size: 18px; font-weight: 800; margin-top: 2px;">{brl(quantidade * distancia)}</div>
+        </div>
+        <div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 8px; padding: 12px;">
+            <div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Alvo 2:1 / 3:1</div>
+            <div style="color: #00E676; font-size: 15px; font-weight: 800; margin-top: 3px;">{brl(entrada + 2 * distancia)} <span style="color:#64748B;">|</span> {brl(entrada + 3 * distancia)}</div>
+            <div style="color: #64748B; font-size: 11px; margin-top: 2px;">Lucro: {brl(quantidade * distancia * 2)} | {brl(quantidade * distancia * 3)}</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
 	st.caption("Não inclui custos, impostos ou deslizamento: a perda real pode ser maior. "
 		"Quantidades fora de múltiplos de 100 usam o mercado fracionário.")
 
