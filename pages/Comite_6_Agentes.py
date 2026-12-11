@@ -205,26 +205,119 @@ Pese os argumentos contra os alertas do Contraponto Crítico e conclua: EXECUTAR
             st.session_state.relatorios_individuais = {"modo": "rapido", "texto": res}
     else:
         barra = st.progress(0)
-        with st.status("Executando rodadas independentes do comitê...", expanded=True) as status:
-            st.write("1/6 — Analisando cenário macroeconômico...")
-            r_macro, err = chamar_gemini(client, "Você é o Economista-Chefe (juros, câmbio, ciclo). Responda de forma limpa, institucional e sem emojis.", entrada)
-            if err:
-                st.error(err)
-                st.stop()
-            barra.progress(16)
-            st.write("2/6 — Auditando fundamentos e múltiplos...")
-            r_fund, err = chamar_gemini(client, "Você é o Analista Fundamentalista (P/L, LPA, VPA, dividendos, caixa, qualidade). Responda de forma limpa, institucional e sem emojis.", entrada)
-            if err:
-                st.error(err)
-                st.stop()
-            barra.progress(33)
-            st.write("3/6 — Mapeando estrutura técnica...")
-            r_tec, err = chamar_gemini(client, "Você é o Analista Técnico de prazos maiores (tendência, médias, suportes). Responda de forma limpa, institucional e sem emojis.", entrada)
+        with st.status("Executando análise do comitê...", expanded=True) as status:
+            st.write("Etapa 1/2 — Auditando Macro, Fundamentos, Técnico e Contraponto Crítico...")
+            sys_etapa1 = """
+            Você é um comitê de 4 especialistas (Economista-Chefe, Analista Fundamentalista, Analista Técnico e Analista de Contraponto Crítico).
+            Responda sem emojis e separe cada parecer usando EXATAMENTE estas tags:
+            [MACRO]
+            (análise macroeconômica)
+            [FUND]
+            (análise fundamentalista)
+            [TEC]
+            (análise técnica)
+            [CRITICO]
+            (contraponto cético apontando falhas, riscos ocultos e motivos para a tese dar errado)
+            """
+            res1, err = chamar_gemini(client, sys_etapa1, entrada, 0.3)
             if err:
                 st.error(err)
                 st.stop()
             barra.progress(50)
-            ata_3 = f"{entrada}\n\nMACRO:\n{r_macro}\n\nFUNDAMENTALISTA:\n{r_fund}\n\nTÉCNICO:\n{r_tec}"
-            time.sleep(2)
-            r_diabo, err = chamar_gemini(client, "Você é o Analista de Contraponto Crítico (visão cética e conservadora). Critique os relatórios anteriores, aponte vieses otimistas, riscos ocultos e cenários em que a operação pode falhar. Seja técnico e direto, sem emojis.", ata_3, 0.4)
+
+            def extrair_bloco(texto, tag, prox_tag=None):
+                if tag not in texto:
+                    return texto
+                parte = texto.split(tag, 1)[1]
+                if prox_tag and prox_tag in parte:
+                    parte = parte.split(prox_tag, 1)[0]
+                return parte.strip()
+
+            r_macro = extrair_bloco(res1, "[MACRO]", "[FUND]")
+            r_fund = extrair_bloco(res1, "[FUND]", "[TEC]")
+            r_tec = extrair_bloco(res1, "[TEC]", "[CRITICO]")
+            r_diabo = extrair_bloco(res1, "[CRITICO]")
+
+            st.write("Etapa 2/2 — Calculando Gestão de Risco e Veredito Executivo...")
+            sys_etapa2 = """
+            Você é o Gestor de Risco e o Gestor Chefe do comitê. Leia o debate abaixo e responda sem emojis usando EXATAMENTE estas tags:
+            [RISCO]
+            (tamanho de posição, stop loss lógico e proteção frente às críticas)
+            [DECISOR]
+            (veredito executivo final: APROVADA, APROVADA COM RESSALVAS ou REPROVADA, respondendo aos pontos críticos)
+            """
+            res2, err = chamar_gemini(client, sys_etapa2, f"{entrada}\n\nDEBATE:\n{res1}", 0.2)
+            if err:
+                st.error(err)
+                st.stop()
+            barra.progress(100)
+            status.update(label="Parecer consolidado com sucesso.", state="complete")
+
+        r_risco = extrair_bloco(res2, "[RISCO]", "[DECISOR]")
+        r_decisor = extrair_bloco(res2, "[DECISOR]")
+
+        st.session_state.ata_reuniao = f"{entrada}\n\n{res1}\n\n{res2}"
+        st.session_state.relatorios_individuais = {
+            "modo": "completo",
+            "decisor": r_decisor,
+            "diabo": r_diabo,
+            "risco": r_risco,
+            "fund": r_fund,
+            "macro": r_macro,
+            "tec": r_tec
+        }
+
+if st.session_state.relatorios_individuais:
+    dados = st.session_state.relatorios_individuais
+    if dados["modo"] == "rapido":
+        with st.container(border=True):
+            st.markdown(dados["texto"])
+    else:
+        st.markdown("### Veredito Executivo")
+        with st.container(border=True):
+            st.markdown(dados["decisor"])
+        aba1, aba2, aba3, aba4, aba5 = st.tabs([
+            "Contraponto (Adv. Diabo)",
+            "Gestão de Risco",
+            "Fundamentalista",
+            "Macroeconômico",
+            "Técnico"
+        ])
+        with aba1:
+            st.markdown(dados["diabo"])
+        with aba2:
+            st.markdown(dados["risco"])
+        with aba3:
+            st.markdown(dados["fund"])
+        with aba4:
+            st.markdown(dados["macro"])
+        with aba5:
+            st.markdown(dados["tec"])
+
+    st.divider()
+    st.markdown("### Mesa Redonda com os Especialistas")
+    st.caption("Questione o comitê ou direcione sua pergunta (ex: 'Advogado do Diabo, qual o principal risco?' ou 'Risco, qual o stop ideal?').")
+
+    for msg in st.session_state.mensagens_chat:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    pergunta_usuario = st.chat_input("Envie sua pergunta para a mesa...")
+    if pergunta_usuario:
+        st.session_state.mensagens_chat.append({"role": "user", "content": pergunta_usuario})
+        with st.chat_message("user"):
+            st.markdown(pergunta_usuario)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Consultando especialistas..."):
+                client = genai.Client(api_key=api_key_ativa)
+                historico_txt = "\n".join([f"{m['role'].upper()}: {m['content']}" for m in st.session_state.mensagens_chat[-6:]])
+                prompt_mesa = f"Você representa uma mesa institucional de 6 especialistas (Macro, Fundamentalista, Técnico, Advogado do Diabo, Gestão de Risco e Gestor Decisor). Ata: {st.session_state.ata_reuniao}\nHistórico: {historico_txt}\nResponda de forma limpa, profissional e sem emojis. Se citar um especialista, comece com **[Nome do Especialista]:**."
+                resposta_chat, err = chamar_gemini(client, prompt_mesa, pergunta_usuario, temperatura=0.4)
+                if err:
+                    st.error(err)
+                else:
+                    st.markdown(resposta_chat)
+                    st.session_state.mensagens_chat.append({"role": "assistant", "content": resposta_chat})
+
 
