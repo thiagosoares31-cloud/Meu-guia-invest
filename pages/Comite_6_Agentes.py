@@ -94,8 +94,9 @@ def buscar_dados_ativo(ticker_str):
         pl = info.get("trailingPE", "N/A")
         lpa = info.get("trailingEps", "N/A")
         vpa = info.get("bookValue", "N/A")
-        dy = info.get("dividendYield", "N/A")
         if isinstance(dy, (int, float)):
+            dy = f"{dy:.2f}%" if dy > 1 else f"{dy * 100:.2f}%"
+
             dy = f"{dy * 100:.2f}%"
         pl_fmt = f"{pl:.2f}" if isinstance(pl, (int, float)) else str(pl)
         metricas = {
