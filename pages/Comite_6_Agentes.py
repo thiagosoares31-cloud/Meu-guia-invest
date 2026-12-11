@@ -150,7 +150,27 @@ with st.container(border=True):
     )
     col1, col2 = st.columns([1, 2])
     with col1:
-        ativo = st.text_input("Ticker do Ativo", placeholder="Ex: VALE3, EURUSD=X")
+        ATIVOS_RAPIDOS = {
+            "Digitar outro código...": "",
+            "S&P 500 (Índice EUA)": "^GSPC",
+            "Nasdaq (Índice EUA)": "^IXIC",
+            "Dow Jones (Índice EUA)": "^DJI",
+            "Ibovespa (Índice Brasil)": "^BVSP",
+            "Ouro (Futuro)": "GC=F",
+            "EUR/USD (Euro / Dólar)": "EURUSD=X",
+            "GBP/USD (Libra / Dólar)": "GBPUSD=X",
+            "USD/JPY (Dólar / Iene)": "USDJPY=X",
+            "USD/CHF (Dólar / Franco Suíço)": "USDCHF=X",
+            "AUD/USD (Dólar Australiano / USD)": "AUDUSD=X",
+            "USD/BRL (Dólar / Real)": "USDBRL=X"
+        }
+        escolha_rapida = st.selectbox("Atalho Rápido de Ativos", list(ATIVOS_RAPIDOS.keys()))
+        if escolha_rapida == "Digitar outro código...":
+            ativo = st.text_input("Ticker do Ativo", placeholder="Ex: VALE3, PETR4, NVDA")
+        else:
+            ativo = ATIVOS_RAPIDOS[escolha_rapida]
+            st.caption(f"Código selecionado: `{ativo}`")
+
         if st.button("Carregar Cotação e Indicadores", use_container_width=True):
             if ativo:
                 with st.spinner("Sincronizando dados..."):
