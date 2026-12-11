@@ -990,7 +990,8 @@ def gerar_parecer_macro():
 		"Escreva 100% em português do Brasil (nunca use palavras em chinês ou outros idiomas), seja direto, sem enrolação, usando tópicos curtos."
 	)
 
-	base = "https://" + "https://googleapis.com"
+	base = "https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/"
+ 
 	url = base + "gemini-3.5-flash-lite:generateContent?key=" + api_key
 	payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
