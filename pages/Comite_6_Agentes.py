@@ -170,7 +170,7 @@ with st.container(border=True):
             height=155,
             placeholder="Clique em 'Carregar Cotação e Indicadores' ou insira o cenário atual..."
         )
-         if st.session_state.metricas_ativo:
+        if st.session_state.metricas_ativo:
         m = st.session_state.metricas_ativo
         cor_var = "#00E676" if "+" in m["var"] else "#FF5252"
         st.markdown(f"""
