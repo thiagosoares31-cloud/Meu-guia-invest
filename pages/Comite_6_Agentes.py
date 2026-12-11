@@ -170,12 +170,27 @@ with st.container(border=True):
             height=155,
             placeholder="Clique em 'Carregar Cotação e Indicadores' ou insira o cenário atual..."
         )
-    if st.session_state.metricas_ativo:
+         if st.session_state.metricas_ativo:
         m = st.session_state.metricas_ativo
-        c1, c2, c3 = st.columns(3)
-        c1.metric(label=m["ticker"], value=m["preco"], delta=m["var"])
-        c2.metric(label="P/L Atual", value=m["pl"])
-        c3.metric(label="Status", value="Dados Sincronizados")
+        cor_var = "#00E676" if "+" in m["var"] else "#FF5252"
+        st.markdown(f"""
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px 0;">
+            <div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid {cor_var}; border-radius: 8px; padding: 10px;">
+                <div style="color: #94A3B8; font-size: 10px; text-transform: uppercase;">{m['ticker']}</div>
+                <div style="color: #FAFAFA; font-size: 16px; font-weight: 800;">{m['preco']}</div>
+                <div style="color: {cor_var}; font-size: 11px; font-weight: 700;">{m['var']}</div>
+            </div>
+            <div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 10px;">
+                <div style="color: #94A3B8; font-size: 10px; text-transform: uppercase;">P/L Atual</div>
+                <div style="color: #FAFAFA; font-size: 16px; font-weight: 800; margin-top: 4px;">{m['pl']}</div>
+            </div>
+            <div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 10px;">
+                <div style="color: #94A3B8; font-size: 10px; text-transform: uppercase;">Status</div>
+                <div style="color: #00E676; font-size: 13px; font-weight: 700; margin-top: 6px;">Pronto</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
     iniciar = st.button("Executar Análise do Comitê", type="primary", use_container_width=True)
 
 if iniciar:
