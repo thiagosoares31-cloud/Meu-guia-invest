@@ -3,3 +3,5 @@ yfinance>=0.2.66
 pandas>=2.0
 plotly>=5.20
 feedparser>=6.0
+google-genai
+
