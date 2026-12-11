@@ -683,10 +683,17 @@ def aba_raiox(resultados):
 		figura = go.Figure(go.Scatter(x=fechamento.index, y=fechamento, mode="lines",
 			line=dict(color="#00E676", width=2), fill="tozeroy", fillcolor="rgba(0, 230, 118, 0.12)"))
 		figura.update_layout(
+			template="plotly_dark",
+			paper_bgcolor="#09090B",
+			plot_bgcolor="#09090B",
+			font=dict(color="#FAFAFA"),
 			title=f"Preço ajustado, até 5 anos ({variacao:+.1f}%)",
 			yaxis_title="R$", hovermode="x unified", height=420,
 		)
-		st.plotly_chart(figura, width="stretch")
+		figura.update_xaxes(gridcolor="#1E293B")
+		figura.update_yaxes(gridcolor="#1E293B")
+		st.plotly_chart(figura, width="stretch", theme=None)
+
 	except Exception:
 		st.warning("Não foi possível carregar o histórico agora.")
 	titulo_secao("Pontuação por indicador")
@@ -736,21 +743,28 @@ def aba_raiox(resultados):
 				textos = [f"{v:.2f}x".replace(".", ",") for v in valores_plot]
 				eixo_y = "Múltiplo (x)"
 
-			cores = ["#3B82F6" if "Atual" not in p else "#00E676" for p in df_ind["Período"]]
+			cores = ["#38BDF8" if "Atual" not in p else "#00E676" for p in df_ind["Período"]]
 			fig_ind = go.Figure(go.Bar(
 				x=df_ind["Período"],
 				y=valores_plot,
 				text=textos,
 				textposition="outside",
+				textfont=dict(color="#FFFFFF", size=13),
 				marker_color=cores,
 			))
 			fig_ind.update_layout(
-				title=f"{escolhido_ind} · {escolhido.replace('.SA', '')} (4 anos + Atual)",
+				template="plotly_dark",
+				paper_bgcolor="#09090B",
+				plot_bgcolor="#09090B",
+				font=dict(color="#FAFAFA"),
+				title=dict(text=f"{escolhido_ind} · {escolhido.replace('.SA', '')} (4 anos + Atual)", font=dict(color="#FFFFFF", size=16)),
 				yaxis_title=eixo_y,
-				height=380,
-				margin=dict(t=55, b=25),
+				height=400,
+				margin=dict(t=60, b=30, l=15, r=15),
 			)
-			st.plotly_chart(fig_ind, width="stretch")
+			fig_ind.update_xaxes(gridcolor="#1E293B", tickfont=dict(color="#E2E8F0", size=13))
+			fig_ind.update_yaxes(gridcolor="#1E293B", tickfont=dict(color="#94A3B8"))
+			st.plotly_chart(fig_ind, width="stretch", theme=None)
 
 
 
@@ -2875,4 +2889,4 @@ def main():
 
 
 main()
-p
+
