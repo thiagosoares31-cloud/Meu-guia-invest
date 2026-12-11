@@ -1009,7 +1009,8 @@ def gerar_parecer_macro():
 
 
 def aba_daytrade(tickers):
-	titulo_secao("Copiloto Macroeconômico (IA)")
+	titulo_secao("Análise Macroeconômica")
+
 	st.markdown("""
 	<style>
 	div[data-testid="stButton"] > button[kind="primary"] {
@@ -1045,7 +1046,7 @@ def aba_daytrade(tickers):
 	</style>
 	""", unsafe_allow_html=True)
 
-	if st.button("🧠 Gerar Parecer Macro do Dia", type="primary", use_container_width=True):
+	if st.button("Atualizar Leitura Macro", use_container_width=True):
 		with st.spinner("Lendo dólar, juros, commodities e notícias..."):
 			try:
 				gerar_parecer_macro()
