@@ -2,6 +2,8 @@ import streamlit as st
 from google import genai
 from google.genai import types
 import yfinance as yf
+import time
+
 
 st.set_page_config(page_title="Comitê de Análise", page_icon="📈", layout="wide")
 
@@ -125,7 +127,9 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
                 temperature=temperatura,
             )
         )
-        return response.text, None
+        texto = response.text if response.text else "Parecer indisponível nesta rodada."
+        return texto, None
+
     except Exception as e:
         erro_str = str(e)
         if "429" in erro_str or "RESOURCE_EXHAUSTED" in erro_str:
@@ -221,4 +225,6 @@ Pese os argumentos contra os alertas do Contraponto Crítico e conclua: EXECUTAR
                 st.stop()
             barra.progress(50)
             ata_3 = f"{entrada}\n\nMACRO:\n{r_macro}\n\nFUNDAMENTALISTA:\n{r_fund}\n\nTÉCNICO:\n{r_tec}"
-            st.write("4/6 — Aplicando contraponto crítico (Advogado do Diabo)...")
+            time.sleep(2)
+            r_diabo, err = chamar_gemini(client, "Você é o Analista de Contraponto Crítico (visão cética e conservadora). Critique os relatórios anteriores, aponte vieses otimistas, riscos ocultos e cenários em que a operação pode falhar. Seja técnico e direto, sem emojis.", ata_3, 0.4)
+
