@@ -2949,7 +2949,8 @@ def _buscar_oficiais_rapido():
 
 	def pegar_bcb(item):
 		nome, codigo, un = item
-		url = f"https://bcb.gov.br.{codigo}/dados/ultimos/2?formato=json"
+		url = "https://" + "api.bcb.gov.br/dados/serie/bcdata.sgs." + str(codigo) + "/dados/ultimos/2?formato=json"
+
 		r = requests.get(url, headers=headers, timeout=5)
 		dados = r.json()
 		atual = float(dados[-1]["valor"])
@@ -2958,7 +2959,8 @@ def _buscar_oficiais_rapido():
 
 	def pegar_fred(item):
 		nome, codigo, un = item
-		url = f"https://stlouisfed.org{codigo}"
+		url = "https://" + "fred.stlouisfed.org/graph/fredgraph.csv?id=" + codigo
+
 		r = requests.get(url, headers=headers, timeout=5)
 		linhas = [l.split(",") for l in r.text.strip().splitlines() if "," in l and not l.endswith(".")]
 		atual = float(linhas[-1][1])
