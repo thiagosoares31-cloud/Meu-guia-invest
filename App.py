@@ -2929,6 +2929,70 @@ def limpar_cache_calendario():
                    buscar_eventos_forexfactory):
         funcao.clear()
 
+from concurrent.futures import ThreadPoolExecutor
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _buscar_oficiais_rapido():
+	headers = {"User-Agent": "Mozilla/5.0"}
+	series_bcb = [
+		("Selic Meta", 432, "% a.a."),
+		("IPCA Mensal", 433, "%"),
+		("IGP-M Mensal", 189, "%"),
+		("CDI Diário", 12, "% a.d."),
+	]
+	series_fred = [
+		("Juros Fed (EFFR)", "EFFR", "%"),
+		("CPI EUA (Índice)", "CPIAUCSL", "pts"),
+		("Desemprego EUA", "UNRATE", "%"),
+		("Treasury 10Y", "DGS10", "%"),
+	]
+
+	def pegar_bcb(item):
+		nome, codigo, un = item
+		url = f"https://bcb.gov.br.{codigo}/dados/ultimos/2?formato=json"
+		r = requests.get(url, headers=headers, timeout=5)
+		dados = r.json()
+		atual = float(dados[-1]["valor"])
+		anterior = float(dados[-2]["valor"]) if len(dados) >= 2 else atual
+		return {"pais": "🇧🇷 BR", "nome": nome, "atual": f"{atual:.2f}{un}".replace(".", ","), "anterior": f"{anterior:.2f}{un}".replace(".", ","), "data": dados[-1]["data"]}
+
+	def pegar_fred(item):
+		nome, codigo, un = item
+		url = f"https://stlouisfed.org{codigo}"
+		r = requests.get(url, headers=headers, timeout=5)
+		linhas = [l.split(",") for l in r.text.strip().splitlines() if "," in l and not l.endswith(".")]
+		atual = float(linhas[-1][1])
+		anterior = float(linhas[-2][1]) if len(linhas) >= 3 else atual
+		return {"pais": "🇺🇸 EUA", "nome": nome, "atual": f"{atual:.2f}{un}".replace(".", ","), "anterior": f"{anterior:.2f}{un}".replace(".", ","), "data": linhas[-1][0]}
+
+	resultados = list()
+	with ThreadPoolExecutor(max_workers=8) as pool:
+		futuros = [pool.submit(pegar_bcb, s) for s in series_bcb] + [pool.submit(pegar_fred, s) for s in series_fred]
+		for f in futuros:
+			try:
+				resultados.append(f.result(timeout=6))
+			except Exception:
+				continue
+	return resultados
+
+def painel_dados_oficiais():
+	titulo_secao("Indicadores Oficiais · Atual vs Anterior")
+	dados = _buscar_oficiais_rapido()
+	if not dados:
+		st.info("Fontes oficiais (BCB/FRED) indisponíveis no momento.")
+		return
+	cols = st.columns(4)
+	for i, d in enumerate(dados):
+		with cols[i % 4]:
+			st.markdown(f"""
+			<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:10px;padding:10px 12px;margin-bottom:8px;">
+				<div style="color:#94A3B8;font-size:11px;font-weight:800;">{d['pais']} · {d['nome']}</div>
+				<div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:4px;">{d['atual']}</div>
+				<div style="color:#64748B;font-size:11px;">Anterior: {d['anterior']} ({d['data']})</div>
+			</div>
+			""", unsafe_allow_html=True)
+
+
 
 def aba_calendario():
     st.markdown(CSS_CALENDARIO_NOVO, unsafe_allow_html=True)
