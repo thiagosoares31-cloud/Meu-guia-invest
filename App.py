@@ -1006,16 +1006,16 @@ def gerar_parecer_macro():
 
 
 def aba_daytrade(tickers):
-		titulo_secao("Copiloto Macroeconômico (IA)")
+	titulo_secao("Copiloto Macroeconômico (IA)")
 	if st.button("🧠 Gerar Parecer Macro do Dia", type="primary", use_container_width=True):
 		with st.spinner("Lendo dólar, juros, commodities e notícias..."):
 			try:
 				gerar_parecer_macro()
 			except Exception as e:
 				st.error(f"Falha ao gerar parecer: {e}")
-
 	if "parecer_macro_atual" in st.session_state:
 		st.info(st.session_state["parecer_macro_atual"])
+
 
 
 	st.caption("Candles de 15 minutos. Os dados do Yahoo podem estar atrasados: "
