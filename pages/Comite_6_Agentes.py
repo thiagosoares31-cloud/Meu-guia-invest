@@ -12,7 +12,7 @@ st.markdown("""
 .header-terminal {
     background: linear-gradient(90deg, #0E1117 0%, #161B22 100%);
     border-left: 4px solid #00C805;
-    padding: 16px 20px;
+    padding: 16px 20px;u
     border-radius: 6px;
     margin-bottom: 20px;
 }
@@ -99,7 +99,7 @@ def buscar_dados_ativo(ticker_str):
         if isinstance(dy, (int, float)):
             dy = f"{dy:.2f}%" if dy > 1 else f"{dy * 100:.2f}%"
 
-            dy = f"{dy * 100:.2f}%"
+            
         pl_fmt = f"{pl:.2f}" if isinstance(pl, (int, float)) else str(pl)
         metricas = {
             "ticker": ticker_limpo,
