@@ -936,9 +936,88 @@ def analisar_intraday(ticker):
 		"Classificação": sinal,
 		"Último candle": ultimo.strftime("%d/%m %H:%M"),
 	}
+import requests
+
+def gerar_parecer_macro():
+	api_key = st.secrets.get("GEMINI_API_KEY")
+	if not api_key:
+		st.error("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
+		return
+
+	ativos_macro = {
+		"Dólar Index (DXY)": "DX-Y.NYB",
+		"Dólar/Real (USD/BRL)": "USDBRL=X",
+		"Euro/Dólar (EUR/USD)": "EURUSD=X",
+		"Dólar/Iene (USD/JPY)": "USDJPY=X",
+		"Juros EUA 10 Anos": "^TNX",
+		"S&P 500": "^GSPC",
+		"Ouro": "GC=F",
+		"Petróleo Brent": "BZ=F",
+	}
+	resumo_mercado = list()
+	for nome, simbolo in ativos_macro.items():
+		try:
+			hist = yf.Ticker(simbolo).history(period="2d")
+			if len(hist) >= 2:
+				atual = hist["Close"].iloc[-1]
+				anterior = hist["Close"].iloc[-2]
+				var = (atual / anterior - 1) * 100
+				resumo_mercado.append(f"- {nome}: {atual:.4f} ({var:+.2f}%)")
+		except Exception:
+			continue
+
+	manchetes = list()
+	try:
+		for n in buscar_noticias()[:12]:
+			manchetes.append(f"- {n['titulo']}")
+	except Exception:
+		pass
+
+	prompt = (
+		"Você é um analista macroeconômico sênior focado em Day Trade (Forex, Dólar e Índices).\n"
+		"Analise o cenário de hoje com base nos dados reais coletados agora:\n\n"
+		"COTAÇÕES E VARIAÇÕES DO DIA:\n"
+		+ "\n".join(resumo_mercado)
+		+ "\n\nMANCHETES RECENTES DO MERCADO:\n"
+		+ "\n".join(manchetes)
+		+ "\n\nMonte um parecer objetivo, direto e escaneável em português com:\n"
+		"1. **Clima do Mercado (Risk-On ou Risk-Off):** O que está movendo o dinheiro hoje (força do dólar, juros americanos, commodities).\n"
+		"2. **Direção das Moedas (Forex & Dólar):** Viés de curto prazo para USD (DXY), EUR/USD, USD/JPY e USD/BRL.\n"
+		"3. **Pontos de Atenção / Riscos:** O que pode gerar volatilidade brusca ou reversão hoje.\n"
+		"4. **Resumo Prático para Operar:** Em 2 frases curtas, qual postura faz mais sentido hoje.\n"
+		"Seja direto, sem enrolação, usando tópicos curtos."
+	)
+
+	base = "https://generativelanguage.googleapis.com/v1beta/models/"
+	url = base + "gemini-2.5-flash:generateContent?key=" + api_key
+	payload = {"contents": [{"parts": [{"text": prompt}]}]}
+
+	resp = requests.post(url, json=payload, timeout=30)
+	if resp.status_code != 200:
+		st.error(f"Erro na API do Gemini ({resp.status_code}): {resp.text}")
+		return
+
+	dados_resp = resp.json()
+	texto_parecer = dados_resp["candidates"][0]["content"]["parts"][0]["text"]
+	st.session_state["parecer_macro_atual"] = texto_parecer
+
+
+
 
 
 def aba_daytrade(tickers):
+		titulo_secao("Copiloto Macroeconômico (IA)")
+	if st.button("🧠 Gerar Parecer Macro do Dia", type="primary", use_container_width=True):
+		with st.spinner("Lendo dólar, juros, commodities e notícias..."):
+			try:
+				gerar_parecer_macro()
+			except Exception as e:
+				st.error(f"Falha ao gerar parecer: {e}")
+
+	if "parecer_macro_atual" in st.session_state:
+		st.info(st.session_state["parecer_macro_atual"])
+
+
 	st.caption("Candles de 15 minutos. Os dados do Yahoo podem estar atrasados: "
 		"confira o preço na corretora antes de enviar qualquer ordem.")
 	linhas = []
