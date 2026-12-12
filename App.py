@@ -3109,7 +3109,7 @@ def aba_calendario():
     renderizar_agenda_semana()
 
 
-           def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
+def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
         api_key = st.secrets.get("GEMINI_API_KEY")
         if not api_key:
             raise ValueError("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
@@ -3189,6 +3189,172 @@ Nota: Em 'renda_anual_estimada', coloque apenas um número decimal (float em Rea
  
 
  
+def _montar_html_relatorio(b, p, renda_anual, despacho=""):
+    data_hoje = datetime.now(FUSO_SAO_PAULO).strftime("%d/%m/%Y às %H:%M")
+    secoes = [
+        ("1. Planejamento & Alocação Estratégica", p.get("alocacao", "")),
+        ("2. Mesa de Renda Fixa & Caixa", p.get("renda_fixa", "")),
+        ("3. Mesa de Renda Variável (B3)", p.get("renda_variavel", "")),
+        ("4. Mesa Global (Câmbio/Forex & Cripto)", p.get("global_cripto", "")),
+        ("5. Comitê de Risco — Advogado do Diabo", p.get("advogado_diabo", "")),
+        ("6. Parecer da Diretoria Executiva", p.get("diretoria", "")),
+    ]
+    blocos = "".join(
+        f"<h2 style='color:#065F46;background:#ECFDF5;padding:8px;border-left:4px solid #059669;'>{html.escape(t)}</h2>"
+        f"<p style='color:#334155;line-height:1.6;'>{html.escape(str(c)).replace(chr(10), '<br>')}</p>"
+        for t, c in secoes
+    )
+    nota_diretoria = (
+        f"<p style='background:#FEF3C7;border-left:4px solid #D97706;padding:10px;color:#92400E;'>"
+        f"<b>Parecer Final / Despacho do Sócio-Diretor:</b> {html.escape(despacho)}</p>"
+        if despacho.strip()
+        else ""
+    )
+    return (
+        f"<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'><title>Dossiê {html.escape(b['nome'])}</title></head>"
+        f"<body style='font-family:Arial,sans-serif;margin:32px;color:#1E293B;'>"
+        f"<h1 style='color:#064E3B;border-bottom:3px solid #059669;padding-bottom:10px;'>DOSSIÊ EXECUTIVO DE ALOCAÇÃO</h1>"
+        f"<p><b>Cliente:</b> {html.escape(b['nome'])} | <b>Capital:</b> {brl(b['capital'])} | <b>Perfil:</b> {html.escape(b['perfil'])} | <b>Emissão:</b> {data_hoje}</p>"
+        f"<p><b>Renda Anual Estimada:</b> {brl(renda_anual)} | <b>Renda Mensal Estimada:</b> {brl(renda_anual / 12)}</p>"
+        f"{nota_diretoria}{blocos}</body></html>"
+    )
+
+def aba_gestora(resultados):
+    titulo_secao("Gestora de Investimentos — Comitê de Clientes")
+    st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
+
+    if "historico_gestora" not in st.session_state:
+        st.session_state["historico_gestora"] = []
+
+    with st.form("form_briefing_cliente"):
+        c1, c2 = st.columns(2)
+        with c1:
+            proximo_num = len(st.session_state["historico_gestora"]) + 1
+            nome_cliente = st.text_input("Nome ou Código do Cliente", value=f"Cliente #{proximo_num:02d}")
+            capital = st.number_input("Capital para Aporte (R$)", min_value=100.0, value=50000.0, step=1000.0)
+            prazo = st.selectbox(
+                "Horizonte de Tempo",
+                ["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 5 anos)", "Longo Prazo (acima de 5 anos)"]
+            )
+        with c2:
+            perfil = st.selectbox(
+                "Perfil de Risco",
+                ["Conservador", "Moderado", "Arrojado"]
+            )
+            objetivo = st.selectbox(
+                "Objetivo Principal",
+                ["Renda Passiva (Dividendos/Juros)", "Crescimento de Patrimônio", "Proteção Cambial e Reserva", "Operações / Curto Prazo"]
+            )
+            incluir_global = st.checkbox("Habilitar Mesa Global (Câmbio/Forex & Cripto)", value=True)
+
+        observacoes = st.text_area(
+            "Restrições ou Preferências do Cliente",
+            placeholder="Ex: Não quer cripto, prefere ações de dividendos, ou quer seguir alocação estilo ARCA..."
+        )
+        acionar = st.form_submit_button("Convocar Comitê dos 6 Departamentos", use_container_width=True)
+
+    if acionar:
+        briefing = {
+            "nome": nome_cliente,
+            "capital": capital,
+            "prazo": prazo,
+            "perfil": perfil,
+            "objetivo": objetivo,
+            "global": incluir_global,
+            "obs": observacoes,
+        }
+        with st.spinner("Reunindo os 6 departamentos (Planejamento, Renda Fixa, B3, Global/Forex/Cripto, Risco e Diretoria)..."):
+            try:
+                pareceres = _gerar_dossie_gestora(briefing, resultados)
+                st.session_state["historico_gestora"].append({"briefing": briefing, "pareceres": pareceres, "despacho": ""})
+                st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
+            except Exception as erro:
+                st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
+
+    historico = st.session_state.get("historico_gestora", [])
+    if historico:
+        st.divider()
+        idx_atual = 0
+        if len(historico) > 1:
+            opcoes_hist = [
+                f"{i + 1}. {item['briefing']['nome']} ({brl(item['briefing']['capital'])} · {item['briefing']['perfil']})"
+                for i, item in enumerate(historico)
+            ]
+            idx_padrao = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
+            escolhido_hist = st.selectbox("Histórico de Clientes Atendidos na Sessão", opcoes_hist, index=idx_padrao)
+            idx_atual = opcoes_hist.index(escolhido_hist)
+
+        b = historico[idx_atual]["briefing"]
+        p = historico[idx_atual]["pareceres"]
+        despacho_salvo = historico[idx_atual].get("despacho", "")
+        renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Cliente", f"{b['nome']} ({b['perfil']})")
+        m2.metric("Capital Aportado", brl(b["capital"]))
+        m3.metric("Renda Anual Est.", brl(renda_anual))
+        m4.metric("Renda Mensal Est.", brl(renda_anual / 12))
+
+        sub_abas = st.tabs([
+            "1. Alocação",
+            "2. Renda Fixa",
+            "3. B3 (Ações/FIIs)",
+            "4. Global (Forex/Cripto)",
+            "5. Advogado do Diabo",
+            "6. Dossiê Final"
+        ])
+
+        with sub_abas[0]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[1]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_fixa", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[2]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_variavel", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[3]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("global_cripto", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[4]:
+            st.markdown(f'<div class="caixa-parecer" style="border-top-color:#FF5252;">\n\n{p.get("advogado_diabo", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[5]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+
+        st.subheader("Despacho e Parecer Final do Sócio-Diretor")
+        with st.form(f"form_revisao_{idx_atual}"):
+            ordem_diretor = st.text_area(
+                "Ordem de Revisão ou Observação Final da Diretoria",
+                value=despacho_salvo,
+                placeholder="Ex: Não concordei com a exposição em cripto. Zere cripto, reduza ações para 25% e reforce Tesouro IPCA+..."
+            )
+            c_rev1, c_rev2 = st.columns(2)
+            btn_refazer = c_rev1.form_submit_button("Mandar Comitê Refazer Proposta", use_container_width=True)
+            btn_assinar = c_rev2.form_submit_button("Aprovar e Carimbar Parecer Final", use_container_width=True)
+
+        if btn_refazer:
+            if not ordem_diretor.strip():
+                st.warning("Escreva acima o que você quer que o comitê altere antes de mandar refazer.")
+            else:
+                with st.spinner("Comitê revisando a proposta conforme determinação do Sócio-Diretor..."):
+                    try:
+                        novos_pareceres = _gerar_dossie_gestora(b, resultados, ajuste_diretoria=ordem_diretor)
+                        st.session_state["historico_gestora"][idx_atual]["pareceres"] = novos_pareceres
+                        st.session_state["historico_gestora"][idx_atual]["despacho"] = ordem_diretor
+                        st.rerun()
+                    except Exception as erro:
+                        st.error(f"Erro ao revisar proposta: {erro}")
+
+        if btn_assinar:
+            st.session_state["historico_gestora"][idx_atual]["despacho"] = ordem_diretor or "Aprovado sem ressalvas pelo Sócio-Diretor."
+            st.success("Parecer final do Sócio-Diretor registrado no Dossiê!")
+            st.rerun()
+
+        html_relatorio = _montar_html_relatorio(b, p, renda_anual, despacho=st.session_state["historico_gestora"][idx_atual].get("despacho", ""))
+        nome_arquivo = f"dossie_{b['nome'].lower().replace(' ', '_').replace('#', '')}.html"
+        st.download_button(
+            "Baixar Dossiê Executivo Oficial (.html / Imprimir PDF)",
+            data=html_relatorio.encode("utf-8"),
+            file_name=nome_arquivo,
+            mime="text/html",
+            use_container_width=True,
+        )
 
 		 
 def main():
