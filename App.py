@@ -3110,6 +3110,75 @@ def aba_calendario():
                    "para conferir se é o dado principal (ex.: IPCA mensal × 12 meses). Atualização automática a cada 5 minutos.")
     renderizar_agenda_semana()
 
+def aba_gestora(resultados):
+	titulo_secao("🏢 Gestora de Investimentos — Comitê de Clientes")
+	st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
+
+	with st.form("form_briefing_cliente"):
+		c1, c2 = st.columns(2)
+		with c1:
+			nome_cliente = st.text_input("Nome ou Código do Cliente", value="Cliente #01")
+			capital = st.number_input("Capital para Aporte (R$)", min_value=100.0, value=50000.0, step=1000.0)
+			prazo = st.selectbox(
+				"Horizonte de Tempo",
+				["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 5 anos)", "Longo Prazo (acima de 5 anos)"]
+			)
+		with c2:
+			perfil = st.selectbox(
+				"Perfil de Risco",
+				["Conservador", "Moderado", "Arrojado"]
+			)
+			objetivo = st.selectbox(
+				"Objetivo Principal",
+				["Renda Passiva (Dividendos/Juros)", "Crescimento de Patrimônio", "Proteção Cambial e Reserva", "Operações / Curto Prazo"]
+			)
+			incluir_global = st.checkbox("Habilitar Mesa Global (Câmbio/Forex & Cripto)", value=True)
+
+		observacoes = st.text_area(
+			"Restrições ou Preferências do Cliente",
+			placeholder="Ex: Não quer cripto, prefere ações de dividendos, ou quer seguir alocação estilo ARCA..."
+		)
+		acionar = st.form_submit_button("🚀 Convocar Comitê dos 6 Departamentos", use_container_width=True)
+
+	if acionar:
+		st.session_state["briefing_atual"] = {
+			"nome": nome_cliente,
+			"capital": capital,
+			"prazo": prazo,
+			"perfil": perfil,
+			"objetivo": objetivo,
+			"global": incluir_global,
+			"obs": observacoes,
+		}
+
+	if "briefing_atual" in st.session_state:
+		b = st.session_state["briefing_atual"]
+		st.success(f"Briefing de **{b['nome']}** ({brl(b['capital'])} · Perfil {b['perfil']}) recebido pela Diretoria!")
+
+		sub_abas = st.tabs([
+			"1. Alocação",
+			"2. Renda Fixa",
+			"3. B3 (Ações/FIIs)",
+			"4. Global (Forex/Cripto)",
+			"5. Advogado do Diabo",
+			"6. Dossiê Final"
+		])
+
+		with sub_abas[0]:
+			st.info("📋 **Departamento de Planejamento:** Aguardando conexão com o motor de IA (Bloco 2).")
+		with sub_abas[1]:
+			st.info("🏦 **Mesa de Renda Fixa:** Aguardando conexão com o motor de IA (Bloco 2).")
+		with sub_abas[2]:
+			st.info("📈 **Mesa Renda Variável B3:** Aguardando conexão com o motor de IA (Bloco 2).")
+		with sub_abas[3]:
+			if b["global"]:
+				st.info("🌎 **Mesa Global (Forex & Cripto):** Aguardando conexão com o motor de IA (Bloco 2).")
+			else:
+				st.warning("Mesa Global desabilitada para este cliente.")
+		with sub_abas[4]:
+			st.error("😈 **Comitê de Risco (Advogado do Diabo):** Aguardando conexão com o motor de IA (Bloco 2).")
+		with sub_abas[5]:
+			st.success("📑 **Diretoria Executiva:** Aqui aparecerá o relatório consolidado e o botão de download.")
 
 def main():
 	barra_lateral()
@@ -3118,7 +3187,7 @@ def main():
 	variacoes = painel_resumo(st.session_state.tickers)
 	painel_radar(resultados, variacoes)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário"])
+		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário","Gestora"])
 	with abas[0]:
 		aba_ranking(resultados)
 	with abas[1]:
@@ -3141,6 +3210,8 @@ def main():
 		aba_renda_fixa()
 	with abas[10]:
 		aba_calendario()
+	with abas[11]:
+		aba_gestora(resultados)
 
 
 main()
