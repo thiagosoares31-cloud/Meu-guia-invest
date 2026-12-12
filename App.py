@@ -353,7 +353,7 @@ def carregar_acoes(tickers):
 		barra.progress(i / len(tickers), text=f"Carregando {ticker}...")
 	barra.empty()
 	if falhas:
-		st.warning(f"Sem dados no momento: {', '.join(falhas)}.")
+		st.caption(f"Sem dados no momento: {', '.join(falhas)}.")
 	return resultados
 
 
