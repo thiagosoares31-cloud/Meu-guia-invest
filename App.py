@@ -3108,7 +3108,7 @@ def aba_calendario():
         st.markdown(html_lista_resultados(itens), unsafe_allow_html=True)
         st.caption(f"{len(itens)} indicador(es) · só o resultado mais recente de cada um. O número vem do título da notícia — abra a matéria "
                    "para conferir se é o dado principal (ex.: IPCA mensal × 12 meses). Atualização automática a cada 5 minutos.")
-     renderizar_agenda_semana()
+	renderizar_agenda_semana()
 def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
 	api_key = st.secrets.get("GEMINI_API_KEY")
 	if not api_key:
