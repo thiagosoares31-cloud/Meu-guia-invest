@@ -3110,7 +3110,6 @@ def aba_calendario():
                    "para conferir se é o dado principal (ex.: IPCA mensal × 12 meses). Atualização automática a cada 5 minutos.")
     renderizar_agenda_semana()
 
-def aba_gestora(resultados):
 def _gerar_dossie_gestora(briefing, resultados):
 	api_key = st.secrets.get("GEMINI_API_KEY")
 	if not api_key:
