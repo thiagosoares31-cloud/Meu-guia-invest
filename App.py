@@ -3109,7 +3109,7 @@ def aba_calendario():
     renderizar_agenda_semana()
 
 
-def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
+    def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
 	api_key = st.secrets.get("GEMINI_API_KEY")
 	if not api_key:
 		raise ValueError("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
