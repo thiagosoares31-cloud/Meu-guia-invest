@@ -3451,39 +3451,4 @@ def main():
 main()
 
 
-def main():
-	barra_lateral()
-	cabecalho()
-	resultados = carregar_acoes(st.session_state.tickers)
-	variacoes = painel_resumo(st.session_state.tickers)
-	painel_radar(resultados, variacoes)
-	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário","Gestora"])
-	with abas[0]:
-		aba_ranking(resultados)
-	with abas[1]:
-		aba_raiox(resultados)
-	with abas[2]:
-		aba_preco_teto(resultados)
-	with abas[3]:
-		aba_batalha(resultados)
-	with abas[4]:
-		aba_daytrade(st.session_state.tickers)
-	with abas[5]:
-		aba_fiis()
-	with abas[6]:
-		aba_noticias()
-	with abas[7]:
-		aba_minha_carteira(resultados)
-	with abas[8]:
-		aba_simulador_renda_passiva()
-	with abas[9]:
-		aba_renda_fixa()
-	with abas[10]:
-		aba_calendario()
-	with abas[11]:
-		aba_gestora(resultados)
-
-
-main()
-
+ 
