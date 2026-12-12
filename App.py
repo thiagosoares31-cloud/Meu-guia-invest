@@ -3289,7 +3289,7 @@ def aba_gestora(resultados):
         despacho_salvo = historico[idx_atual].get("despacho", "")
         renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
 
-                 cartao_css = "background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px 12px;"
+        cartao_css = "background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px 12px;"
         st.markdown(
             f"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 14px;'>"
             f"<div style='{cartao_css}border-top:2px solid #00E676;'>"
