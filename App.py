@@ -1743,9 +1743,9 @@ def aba_renda_fixa():
     taxas = buscar_taxas_bcb()
     if taxas["avisos"]:
         for aviso in taxas["avisos"]:
-            st.warning(aviso)
+            st.caption(aviso)
     else:
-        st.success("Taxas de referência atualizadas pela API do Banco Central. Cache de 24 horas.")
+        st.caption("Taxas de referência atualizadas pela API do Banco Central. Cache de 24 horas.")
     st.caption("Fontes: BCB/SGS — Selic meta (série 432) e IPCA 12 meses (série 13522). O CDI é aproximado como Selic − 0,10 p.p.; ajuste manualmente se desejar.")
 
     with st.expander("Taxas de mercado e premissas (editáveis)", expanded=True):
@@ -1753,7 +1753,13 @@ def aba_renda_fixa():
         selic = c1.number_input("Meta Selic (% a.a.)", min_value=0.0, max_value=50.0, value=float(taxas["selic"]), step=0.25, key="rf_selic")
         ipca = c2.number_input("IPCA 12 meses (%)", min_value=0.0, max_value=50.0, value=float(taxas["ipca"]), step=0.1, key="rf_ipca")
         cdi_ref = max(0.0, selic - 0.10)
-        c3.metric("CDI estimado", f"{cdi_ref:.2f}% a.a.")
+		st.markdown(f"""
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-left: 3px solid #00E676; border-radius: 8px; padding: 10px 14px; margin: 8px 0 12px 0; display: flex; justify-content: space-between; align-items: center;">
+			<span style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">CDI Estimado</span>
+			<span style="color: #00E676; font-size: 16px; font-weight: 800;">{cdi_ref:.2f}% a.a.</span>
+		</div>
+		""", unsafe_allow_html=True)
+
         if st.button("Atualizar taxas do Banco Central", key="rf_atualizar_bcb"):
             buscar_taxas_bcb.clear()
             st.rerun()
@@ -1773,10 +1779,23 @@ def aba_renda_fixa():
     melhor = max(resultados, key=lambda nome: resultados[nome]["saldo"])
     total_aportado = float(inicial) + float(aporte) * int(prazo)
     titulo_secao("Resultado da comparação")
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Total investido", brl(total_aportado))
-    m2.metric("Maior saldo líquido", brl(resultados[melhor]["saldo"]))
-    m3.metric("Melhor resultado", melhor)
+	st.markdown(f"""
+	<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0;">
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Total Investido</div>
+			<div style="color: #FAFAFA; font-size: 16px; font-weight: 800; margin-top: 2px;">{brl(total_aportado)}</div>
+		</div>
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Maior Saldo Líquido</div>
+			<div style="color: #00E676; font-size: 16px; font-weight: 800; margin-top: 2px;">{brl(resultados[melhor]["saldo"])}</div>
+		</div>
+		<div style="grid-column: span 2; background: #0F172A; border: 1px solid #1E293B; border-left: 3px solid #00E676; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Melhor Modalidade</div>
+			<div style="color: #FAFAFA; font-size: 17px; font-weight: 800; margin-top: 2px;">{melhor}</div>
+		</div>
+	</div>
+	""", unsafe_allow_html=True)
+
 
     figura = go.Figure()
     for nome, serie in historicos.items():
