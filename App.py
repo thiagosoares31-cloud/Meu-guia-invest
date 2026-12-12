@@ -3102,7 +3102,7 @@ def aba_calendario():
     if impacto_filtro.startswith("Alto"):
         itens = [i for i in itens if i["impacto"] == "Alto"]
     itens = um_por_indicador(itens)
-    	if not itens:
+    if not itens:
 		st.info("Nenhuma divulgação com número encontrada nesse filtro.")
 	else:
 		st.markdown(html_lista_resultados(itens), unsafe_allow_html=True)
