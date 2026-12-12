@@ -1226,9 +1226,15 @@ def aba_noticias():
 	if not noticias:
 		st.info("Nenhuma notícia deste setor agora.")
 	for n in noticias:
-		titulo = re.sub(r"([\\`*_\[\]$<>#])", r"\\\1", n["titulo"])
-		st.markdown(f"**[{titulo}]({n['link']})**")
-		st.caption(n["data"])
+        st.markdown(f"""
+        <a href="{n['link']}" target="_blank" style="text-decoration: none;">
+            <div style="background: #0F172A; border: 1px solid #1E293B; border-left: 3px solid #00E676; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px;">
+                <div style="color: #F0F6FC; font-size: 14px; font-weight: 600; line-height: 1.4;">{n['titulo']}</div>
+                <div style="color: #64748B; font-size: 11px; margin-top: 6px;">{n['data']}</div>
+            </div>
+        </a>
+        """, unsafe_allow_html=True)
+
 
 
 CSS_RESUMO = """
