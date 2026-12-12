@@ -3235,7 +3235,8 @@ OBRIGATÓRIO: Responda EXCLUSIVAMENTE em formato JSON válido, sem texto antes o
 }}
 Nota: Em 'renda_anual_estimada', coloque apenas um número decimal (float em Reais) representando a renda passiva/retorno anual estimado para essa carteira."""
 
-	base = "https://googleapis.com"
+	base = "https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/"
+ 
 	url = base + "gemini-2.5-flash:generateContent?key=" + api_key
 	payload = {
 		"contents": [{"parts": [{"text": prompt}]}],
