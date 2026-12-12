@@ -3360,7 +3360,7 @@ def aba_gestora(resultados):
 			except Exception as erro:
 				st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
 				
-		historico = st.session_state["historico_gestora"]
+	historico = st.session_state["historico_gestora"]
 	if historico:
 		st.divider()
 		idx_atual = 0
