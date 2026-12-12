@@ -3111,6 +3111,78 @@ def aba_calendario():
     renderizar_agenda_semana()
 
 def aba_gestora(resultados):
+def _gerar_dossie_gestora(briefing, resultados):
+	api_key = st.secrets.get("GEMINI_API_KEY")
+	if not api_key:
+		raise ValueError("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
+
+	# Coleta taxas reais do BCB que seu app já busca
+	taxas = buscar_taxas_bcb()
+	selic_atual = taxas.get("selic", 13.75)
+	ipca_atual = taxas.get("ipca", 4.5)
+
+	# Pega as Top 10 ações da sua carteira analisada ordenadas pela Nota Fundamentalista
+	acoes_ordenadas = sorted(
+		[(t.replace(".SA", ""), r) for t, r in resultados.items() if r.get("nota") is not None],
+		key=lambda x: x[1]["nota"],
+		reverse=True
+	)[:10]
+
+	resumo_b3 = "\n".join(
+		f"- {tk} ({r['setor']}): Cotação {brl(r['preco'])}, Nota {r['nota']}/10, "
+		f"P/L {formatar(r.get('trailingPE'), 'x')}, DY {formatar(r.get('dividendYield'), '%')}, ROE {formatar(r.get('returnOnEquity'), '%')}."
+		for tk, r in acoes_ordenadas
+	) or "Sem dados fundamentalistas carregados no momento."
+
+	regra_global = (
+		"O cliente HABILITOU a Mesa Global. Analise exposição cambial (Dólar/USD, pares Forex como EUR/USD ou USD/JPY) "
+		"e ativos alternativos/Cripto (Bitcoin, Ethereum ou ETFs regulados na B3 como HASH11/BITH11) respeitando o perfil de risco."
+		if briefing["global"]
+		else "O cliente DESABILITOU a Mesa Global. Foque 100% em ativos no Brasil e recomende 0% em Forex e Cripto."
+	)
+
+	prompt = f"""Você é o Comitê Executivo de uma Gestora de Patrimônio no Brasil.
+Um cliente acabou de enviar o seguinte briefing:
+- Cliente: {briefing['nome']}
+- Capital para Aporte: {brl(briefing['capital'])}
+- Horizonte de Tempo: {briefing['prazo']}
+- Perfil de Risco: {briefing['perfil']}
+- Objetivo Principal: {briefing['objetivo']}
+- Observações/Restrições: {briefing['obs'] or 'Nenhuma restrição adicional.'}
+- Regra Mesa Global: {regra_global}
+
+DADOS REAIS DO MERCADO HOJE NO NOSSO SISTEMA:
+- Meta Selic: {selic_atual:.2f}% a.a. | IPCA 12m: {ipca_atual:.2f}%
+- Melhores ações da B3 no nosso Ranking Fundamentalista atual:
+{resumo_b3}
+
+Sua missão é reunir os 6 departamentos da gestora e entregar um parecer técnico, realista e prático em Português do Brasil.
+OBRIGATÓRIO: Responda EXCLUSIVAMENTE em formato JSON válido, sem texto antes ou depois, com exatamente estas 6 chaves (cada valor deve ser um texto bem formatado em Markdown com tópicos e valores em Reais):
+{{
+  "alocacao": "Parecer do Departamento de Planejamento & Alocação: divisão exata da carteira em % e em Reais (R$) somando {brl(briefing['capital'])}, explicando o porquê de cada fatia.",
+  "renda_fixa": "Parecer da Mesa de Renda Fixa & Caixa: estratégia usando Selic a {selic_atual:.2f}% e IPCA a {ipca_atual:.2f}% (Tesouro Selic, IPCA+, CDBs, LCI/LCA, liquidez).",
+  "renda_variavel": "Parecer da Mesa de Renda Variável B3: seleção de 4 a 6 ações e/ou FIIs priorizando os ativos bem avaliados do nosso Ranking acima, com justificativa fundamentalista e quanto alocar em cada um.",
+  "global_cripto": "Parecer da Mesa Global, Câmbio (Forex) & Cripto: visão cambial (Dólar/Forex) e sugestão controlada em Cripto/Alternativos (ou justificativa de 0% se conservador/desabilitado).",
+  "advogado_diabo": "Parecer do Comitê de Risco (Advogado do Diabo): seja duro e cético. Liste os 3 maiores riscos dessa carteira proposta, o que pode dar errado e como proteger o cliente.",
+  "diretoria": "Resumo Executivo da Diretoria: consolidação final para apresentar ao cliente, estimativa de retorno/renda passiva anual e mensal, e plano prático de execução dos aportes."
+}}"""
+
+	base = "https://googleapis.com"
+	url = base + "gemini-2.5-flash:generateContent?key=" + api_key
+	payload = {
+		"contents": [{"parts": [{"text": prompt}]}],
+		"generationConfig": {"responseMimeType": "application/json"}
+	}
+
+	resp = requests.post(url, json=payload, timeout=45)
+	if resp.status_code != 200:
+		raise RuntimeError(f"Erro na API do Gemini ({resp.status_code}): {resp.text}")
+
+	texto_json = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+	return json.loads(texto_json)
+
+
+def aba_gestora(resultados):
 	titulo_secao("🏢 Gestora de Investimentos — Comitê de Clientes")
 	st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
 
@@ -3141,7 +3213,7 @@ def aba_gestora(resultados):
 		acionar = st.form_submit_button("🚀 Convocar Comitê dos 6 Departamentos", use_container_width=True)
 
 	if acionar:
-		st.session_state["briefing_atual"] = {
+		briefing = {
 			"nome": nome_cliente,
 			"capital": capital,
 			"prazo": prazo,
@@ -3150,10 +3222,18 @@ def aba_gestora(resultados):
 			"global": incluir_global,
 			"obs": observacoes,
 		}
+		with st.spinner("Reunindo os 6 departamentos (Planejamento, Renda Fixa, B3, Global/Forex/Cripto, Risco e Diretoria)..."):
+			try:
+				pareceres = _gerar_dossie_gestora(briefing, resultados)
+				st.session_state["briefing_atual"] = briefing
+				st.session_state["pareceres_gestora"] = pareceres
+			except Exception as erro:
+				st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
 
-	if "briefing_atual" in st.session_state:
+	if "pareceres_gestora" in st.session_state and "briefing_atual" in st.session_state:
 		b = st.session_state["briefing_atual"]
-		st.success(f"Briefing de **{b['nome']}** ({brl(b['capital'])} · Perfil {b['perfil']}) recebido pela Diretoria!")
+		p = st.session_state["pareceres_gestora"]
+		st.success(f"Dossiê de **{b['nome']}** ({brl(b['capital'])} · Perfil {b['perfil']}) concluído pelo Comitê!")
 
 		sub_abas = st.tabs([
 			"1. Alocação",
@@ -3165,20 +3245,35 @@ def aba_gestora(resultados):
 		])
 
 		with sub_abas[0]:
-			st.info("📋 **Departamento de Planejamento:** Aguardando conexão com o motor de IA (Bloco 2).")
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
 		with sub_abas[1]:
-			st.info("🏦 **Mesa de Renda Fixa:** Aguardando conexão com o motor de IA (Bloco 2).")
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_fixa", "")}\n\n</div>', unsafe_allow_html=True)
 		with sub_abas[2]:
-			st.info("📈 **Mesa Renda Variável B3:** Aguardando conexão com o motor de IA (Bloco 2).")
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_variavel", "")}\n\n</div>', unsafe_allow_html=True)
 		with sub_abas[3]:
-			if b["global"]:
-				st.info("🌎 **Mesa Global (Forex & Cripto):** Aguardando conexão com o motor de IA (Bloco 2).")
-			else:
-				st.warning("Mesa Global desabilitada para este cliente.")
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("global_cripto", "")}\n\n</div>', unsafe_allow_html=True)
 		with sub_abas[4]:
-			st.error("😈 **Comitê de Risco (Advogado do Diabo):** Aguardando conexão com o motor de IA (Bloco 2).")
+			st.markdown(f'<div class="caixa-parecer" style="border-top-color:#FF5252;">\n\n{p.get("advogado_diabo", "")}\n\n</div>', unsafe_allow_html=True)
 		with sub_abas[5]:
-			st.success("📑 **Diretoria Executiva:** Aqui aparecerá o relatório consolidado e o botão de download.")
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+
+			relatorio_completo = (
+				f"# DOSSIÊ DE INVESTIMENTOS — {b['nome'].upper()}\n"
+				f"Capital: {brl(b['capital'])} | Perfil: {b['perfil']} | Prazo: {b['prazo']} | Objetivo: {b['objetivo']}\n\n"
+				f"## 1. PLANEJAMENTO & ALOCAÇÃO\n{p.get('alocacao', '')}\n\n"
+				f"## 2. MESA DE RENDA FIXA\n{p.get('renda_fixa', '')}\n\n"
+				f"## 3. MESA DE RENDA VARIÁVEL (B3)\n{p.get('renda_variavel', '')}\n\n"
+				f"## 4. MESA GLOBAL (CÂMBIO/FOREX & CRIPTO)\n{p.get('global_cripto', '')}\n\n"
+				f"## 5. COMITÊ DE RISCO (ADVOGADO DO DIABO)\n{p.get('advogado_diabo', '')}\n\n"
+				f"## 6. PARECER DA DIRETORIA EXECUTIVA\n{p.get('diretoria', '')}\n"
+			)
+			st.download_button(
+				"📥 Baixar Dossiê Completo do Cliente (.md / texto)",
+				data=relatorio_completo.encode("utf-8"),
+				file_name=f"dossie_{b['nome'].lower().replace(' ', '_')}.md",
+				mime="text/markdown",
+				use_container_width=True,
+			)
 
 def main():
 	barra_lateral()
