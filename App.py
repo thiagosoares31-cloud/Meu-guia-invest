@@ -3289,11 +3289,25 @@ def aba_gestora(resultados):
         despacho_salvo = historico[idx_atual].get("despacho", "")
         renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
 
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Cliente", f"{b['nome']} ({b['perfil']})")
-        m2.metric("Capital Aportado", brl(b["capital"]))
-        m3.metric("Renda Anual Est.", brl(renda_anual))
-        m4.metric("Renda Mensal Est.", brl(renda_anual / 12))
+                 cartao_css = "background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px 12px;"
+        st.markdown(
+            f"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 14px;'>"
+            f"<div style='{cartao_css}border-top:2px solid #00E676;'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Cliente · Perfil</div>"
+            f"<div style='color:#FAFAFA;font-size:14px;font-weight:700;margin-top:2px;'>{html.escape(b['nome'])}</div>"
+            f"<div style='color:#00E676;font-size:11px;'>{html.escape(b['perfil'])}</div></div>"
+            f"<div style='{cartao_css}'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Capital Aportado</div>"
+            f"<div style='color:#FAFAFA;font-size:15px;font-weight:800;margin-top:4px;'>{brl(b['capital'])}</div></div>"
+            f"<div style='{cartao_css}'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Renda Anual Est.</div>"
+            f"<div style='color:#FAFAFA;font-size:15px;font-weight:800;margin-top:4px;'>{brl(renda_anual)}</div></div>"
+            f"<div style='{cartao_css}border-left:3px solid #00E676;'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Renda Mensal Est.</div>"
+            f"<div style='color:#00E676;font-size:15px;font-weight:800;margin-top:4px;'>{brl(renda_anual / 12)}</div></div>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
 
         sub_abas = st.tabs([
             "1. Alocação",
