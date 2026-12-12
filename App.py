@@ -1753,7 +1753,7 @@ def aba_renda_fixa():
         selic = c1.number_input("Meta Selic (% a.a.)", min_value=0.0, max_value=50.0, value=float(taxas["selic"]), step=0.25, key="rf_selic")
         ipca = c2.number_input("IPCA 12 meses (%)", min_value=0.0, max_value=50.0, value=float(taxas["ipca"]), step=0.1, key="rf_ipca")
         cdi_ref = max(0.0, selic - 0.10)
-		st.markdown(f"""
+        st.markdown(f"""
 		<div style="background: #0F172A; border: 1px solid #1E293B; border-left: 3px solid #00E676; border-radius: 8px; padding: 10px 14px; margin: 8px 0 12px 0; display: flex; justify-content: space-between; align-items: center;">
 			<span style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">CDI Estimado</span>
 			<span style="color: #00E676; font-size: 16px; font-weight: 800;">{cdi_ref:.2f}% a.a.</span>
@@ -1779,7 +1779,7 @@ def aba_renda_fixa():
     melhor = max(resultados, key=lambda nome: resultados[nome]["saldo"])
     total_aportado = float(inicial) + float(aporte) * int(prazo)
     titulo_secao("Resultado da comparação")
-	st.markdown(f"""
+    st.markdown(f"""
 	<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0;">
 		<div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 12px;">
 			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Total Investido</div>
