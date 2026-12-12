@@ -1587,10 +1587,23 @@ def aba_simulador_renda_passiva():
 		historico.append({"Mês": mes, "Patrimônio": patrimonio, "Aportes acumulados": aportes_acumulados})
 	projecao = pd.DataFrame(historico)
 	renda_mensal = patrimonio * (taxa_anual / 100) / 12
-	m1, m2, m3 = st.columns(3)
-	m1.metric("Patrimônio Projetado", brl(patrimonio))
-	m2.metric("Total Aportado", brl(aportes_acumulados))
-	m3.metric("Renda Passiva Mensal Estimada", brl(renda_mensal))
+	st.markdown(f"""
+	<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0;">
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Patrimônio Projetado</div>
+			<div style="color: #FAFAFA; font-size: 17px; font-weight: 800; margin-top: 2px;">{brl(patrimonio)}</div>
+		</div>
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Total Aportado</div>
+			<div style="color: #FAFAFA; font-size: 17px; font-weight: 800; margin-top: 2px;">{brl(aportes_acumulados)}</div>
+		</div>
+		<div style="grid-column: span 2; background: #0F172A; border: 1px solid #1E293B; border-left: 3px solid #00E676; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Renda Passiva Mensal Estimada</div>
+			<div style="color: #00E676; font-size: 20px; font-weight: 800; margin-top: 2px;">{brl(renda_mensal)}</div>
+		</div>
+	</div>
+	""", unsafe_allow_html=True)
+
 	figura = go.Figure()
 	figura.add_trace(go.Scatter(x=projecao["Mês"], y=projecao["Patrimônio"], name="Patrimônio projetado", mode="lines"))
 	figura.add_trace(go.Scatter(x=projecao["Mês"], y=projecao["Aportes acumulados"], name="Aportes acumulados", mode="lines"))	
