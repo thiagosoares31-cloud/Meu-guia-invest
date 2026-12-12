@@ -3072,27 +3072,26 @@ def painel_dados_oficiais():
 
 def aba_calendario():
     st.markdown(CSS_CALENDARIO_NOVO, unsafe_allow_html=True)
-    if st.button("🔄 Atualizar Resultados", key="cal_atualizar"):
+    if st.button("Atualizar Resultados", key="btn_att_cal"):
         limpar_cache_calendario()
         st.rerun()
     try:
         painel_dados_oficiais()
     except Exception:
-        st.warning("Não foi possível carregar os indicadores oficiais (Banco Central / FRED) agora.")
+        st.warning("Não foi possível carregar os dados oficiais no momento.")
 
-    titulo_secao("Resultados Econômicos em Tempo Real")
-    st.caption("Divulgações de indicadores do Brasil e dos EUA nas manchetes do Google News · número extraído do título · "
-               "verde = alta / positivo · vermelho = queda / negativo · toque no cartão para ler a matéria.")
+    titulo_secao("Resultados Econômicos")
+    st.caption("Divulgações de indicadores e balanços (verde = alta / positivo).")
     c1, c2, c3 = st.columns(3)
-    periodo = c1.selectbox("Período", ["Hoje", "Últimos 3 dias", "Últimos 7 dias"], key="cal_periodo_feed")
-    pais = c2.selectbox("País", ["Todos", "Brasil", "EUA"], key="cal_pais_feed")
-    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto (3 Touros)"], key="cal_impacto_feed")
-    dias = {"Hoje": 1, "Últimos 3 dias": 3, "Últimos 7 dias": 7}[periodo]
+    periodo = c1.selectbox("Período", ["Hoje", "Últimos 3 dias", "Últimos 7 dias"])
+    pais = c2.selectbox("País", ["Todos", "Brasil", "EUA"])
+    impacto_filtro = c3.selectbox("Impacto", ["Todos", "Alto Impacto"])
+    dias = {"Hoje": 1, "Últimos 3 dias": 3, "Últimos 7 dias": 7}.get(periodo, 3)
     try:
         with st.spinner("Buscando divulgações nas manchetes..."):
             itens = buscar_feed_resultados(dias)
     except Exception as erro:
-        st.warning(f"Não foi possível buscar as manchetes agora. Toque em 🔄 Atualizar Resultados em instantes. Detalhe: {erro}")
+        st.warning(f"Não foi possível buscar as manchetes agora: {erro}")
         itens = []
     if periodo == "Hoje":
         hoje = datetime.now(FUSO_SAO_PAULO).date()
@@ -3103,11 +3102,12 @@ def aba_calendario():
         itens = [i for i in itens if i["impacto"] == "Alto"]
     itens = um_por_indicador(itens)
     if not itens:
-		st.info("Nenhuma divulgação com número encontrada nesse filtro.")
-	else:
-		st.markdown(html_lista_resultados(itens), unsafe_allow_html=True)
-		st.caption(f"{len(itens)} indicador(es) · só o resultado oficial aparece aqui; use a Agenda da Semana abaixo para conferir se é o dado principal (ex.: CPI/IPCA, Payroll, Juros, PIB).")
-	renderizar_agenda_semana()
+        st.info("Nenhuma divulgação com número encontrada nesse filtro.")
+    else:
+        st.markdown(html_lista_resultados(itens), unsafe_allow_html=True)
+        st.caption(f"{len(itens)} indicador(es) · só o resultado oficial aparece aqui; use a Agenda da Semana abaixo para conferir se é o dado principal.")
+    renderizar_agenda_semana()
+
 
 def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
 	api_key = st.secrets.get("GEMINI_API_KEY")
