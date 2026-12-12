@@ -3308,7 +3308,7 @@ def _montar_html_relatorio(b, p, renda_anual):
 
 
 def aba_gestora(resultados):
-	titulo_secao("🏢 Gestora de Investimentos — Comitê de Clientes")
+	titulo_secao("Gestora de Investimentos — Comitê de Clientes")
 	st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
 
 	if "historico_gestora" not in st.session_state:
@@ -3339,7 +3339,7 @@ def aba_gestora(resultados):
 			"Restrições ou Preferências do Cliente",
 			placeholder="Ex: Não quer cripto, prefere ações de dividendos, ou quer seguir alocação estilo ARCA..."
 		)
-		acionar = st.form_submit_button("🚀 Convocar Comitê dos 6 Departamentos", use_container_width=True)
+		acionar = st.form_submit_button("Convocar Comitê dos 6 Departamentos", use_container_width=True)
 
 	if acionar:
 		briefing = {
