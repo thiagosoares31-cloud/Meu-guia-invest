@@ -3108,6 +3108,7 @@ def aba_calendario():
         st.caption(f"{len(itens)} indicador(es) · só o resultado oficial aparece aqui; use a Agenda da Semana abaixo para conferir se é o dado principal.")
     renderizar_agenda_semana()
 
+
 def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
 	api_key = st.secrets.get("GEMINI_API_KEY")
 	if not api_key:
