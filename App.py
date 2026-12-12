@@ -3200,6 +3200,157 @@ def aba_gestora(resultados):
 				["Conservador", "Moderado", "Arrojado"]
 			)
 			objetivo = st.selectbox(
+def _gerar_dossie_gestora(briefing, resultados):
+	api_key = st.secrets.get("GEMINI_API_KEY")
+	if not api_key:
+		raise ValueError("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
+
+	taxas = buscar_taxas_bcb()
+	selic_atual = taxas.get("selic", 13.75)
+	ipca_atual = taxas.get("ipca", 4.5)
+
+	acoes_ordenadas = sorted(
+		[(t.replace(".SA", ""), r) for t, r in resultados.items() if r.get("nota") is not None],
+		key=lambda x: x[1]["nota"],
+		reverse=True
+	)[:10]
+
+	resumo_b3 = "\n".join(
+		f"- {tk} ({r['setor']}): Cotação {brl(r['preco'])}, Nota {r['nota']}/10, "
+		f"P/L {formatar(r.get('trailingPE'), 'x')}, DY {formatar(r.get('dividendYield'), '%')}, ROE {formatar(r.get('returnOnEquity'), '%')}."
+		for tk, r in acoes_ordenadas
+	) or "Sem dados fundamentalistas carregados no momento."
+
+	regra_global = (
+		"O cliente HABILITOU a Mesa Global. Analise exposição cambial (Dólar/USD, pares Forex como EUR/USD ou USD/JPY) "
+		"e ativos alternativos/Cripto (Bitcoin, Ethereum ou ETFs regulados na B3 como HASH11/BITH11) respeitando o perfil de risco."
+		if briefing["global"]
+		else "O cliente DESABILITOU a Mesa Global. Foque 100% em ativos no Brasil e recomende 0% em Forex e Cripto."
+	)
+
+	prompt = f"""Você é o Comitê Executivo de uma Gestora de Patrimônio no Brasil.
+Um cliente acabou de enviar o seguinte briefing:
+- Cliente: {briefing['nome']}
+- Capital para Aporte: {brl(briefing['capital'])}
+- Horizonte de Tempo: {briefing['prazo']}
+- Perfil de Risco: {briefing['perfil']}
+- Objetivo Principal: {briefing['objetivo']}
+- Observações/Restrições: {briefing['obs'] or 'Nenhuma restrição adicional.'}
+- Regra Mesa Global: {regra_global}
+
+DADOS REAIS DO MERCADO HOJE NO NOSSO SISTEMA:
+- Meta Selic: {selic_atual:.2f}% a.a. | IPCA 12m: {ipca_atual:.2f}%
+- Melhores ações da B3 no nosso Ranking Fundamentalista atual:
+{resumo_b3}
+
+Sua missão é reunir os 6 departamentos da gestora e entregar um parecer técnico, realista e prático em Português do Brasil.
+OBRIGATÓRIO: Responda EXCLUSIVAMENTE em formato JSON válido, sem texto antes ou depois, com exatamente estas 7 chaves:
+{{
+  "renda_anual_estimada": 0.0,
+  "alocacao": "Parecer do Departamento de Planejamento & Alocação: divisão exata da carteira em % e em Reais (R$) somando {brl(briefing['capital'])}, explicando o porquê de cada fatia.",
+  "renda_fixa": "Parecer da Mesa de Renda Fixa & Caixa: estratégia usando Selic a {selic_atual:.2f}% e IPCA a {ipca_atual:.2f}% (Tesouro Selic, IPCA+, CDBs, LCI/LCA, liquidez).",
+  "renda_variavel": "Parecer da Mesa de Renda Variável B3: seleção de 4 a 6 ações e/ou FIIs priorizando os ativos bem avaliados do nosso Ranking acima, com justificativa fundamentalista e quanto alocar em cada um.",
+  "global_cripto": "Parecer da Mesa Global, Câmbio (Forex) & Cripto: visão cambial (Dólar/Forex) e sugestão controlada em Cripto/Alternativos (ou justificativa de 0% se conservador/desabilitado).",
+  "advogado_diabo": "Parecer do Comitê de Risco (Advogado do Diabo): seja duro e cético. Liste os 3 maiores riscos dessa carteira proposta, o que pode dar errado e como proteger o cliente.",
+  "diretoria": "Resumo Executivo da Diretoria: consolidação final para apresentar ao cliente, estimativa de retorno/renda passiva anual e mensal, e plano prático de execução dos aportes."
+}}
+Nota: Em 'renda_anual_estimada', coloque apenas um número decimal (float em Reais) representando a renda passiva/retorno anual estimado para essa carteira."""
+
+	base = "https://googleapis.com"
+	url = base + "gemini-2.5-flash:generateContent?key=" + api_key
+	payload = {
+		"contents": [{"parts": [{"text": prompt}]}],
+		"generationConfig": {"responseMimeType": "application/json"}
+	}
+
+	resp = requests.post(url, json=payload, timeout=45)
+	if resp.status_code != 200:
+		raise RuntimeError(f"Erro na API do Gemini ({resp.status_code}): {resp.text}")
+
+	texto_json = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+	return json.loads(texto_json)
+
+
+def _montar_html_relatorio(b, p, renda_anual):
+	data_hoje = datetime.now(FUSO_SAO_PAULO).strftime("%d/%m/%Y às %H:%M")
+	secoes = [
+		("1. Planejamento & Alocação Estratégica", p.get("alocacao", "")),
+		("2. Mesa de Renda Fixa & Caixa", p.get("renda_fixa", "")),
+		("3. Mesa de Renda Variável (B3)", p.get("renda_variavel", "")),
+		("4. Mesa Global (Câmbio/Forex & Cripto)", p.get("global_cripto", "")),
+		("5. Comitê de Risco — Advogado do Diabo", p.get("advogado_diabo", "")),
+		("6. Parecer da Diretoria Executiva", p.get("diretoria", "")),
+	]
+	blocos_html = ""
+	for titulo, conteudo in secoes:
+		texto_fmt = html.escape(str(conteudo)).replace("\n", "<br>")
+		blocos_html += f"""
+		<div class="secao">
+			<h2>{html.escape(titulo)}</h2>
+			<div class="texto">{texto_fmt}</div>
+		</div>"""
+
+	return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Dossiê de Investimentos — {html.escape(b['nome'])}</title>
+<style>
+	body {{ font-family: Arial, sans-serif; color: #1E293B; margin: 36px; line-height: 1.55; }}
+	.header {{ border-bottom: 3px solid #059669; padding-bottom: 14px; margin-bottom: 22px; }}
+	.header h1 {{ margin: 0; color: #064E3B; font-size: 22px; }}
+	.header p {{ margin: 4px 0 0; color: #64748B; font-size: 13px; }}
+	.grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }}
+	.card {{ background: #F8FAFC; border: 1px solid #CBD5E1; border-top: 3px solid #059669; padding: 12px; border-radius: 6px; }}
+	.card .rot {{ font-size: 11px; text-transform: uppercase; color: #64748B; font-weight: bold; }}
+	.card .val {{ font-size: 16px; font-weight: bold; color: #0F172A; margin-top: 4px; }}
+	.secao {{ margin-bottom: 20px; page-break-inside: avoid; }}
+	.secao h2 {{ font-size: 15px; color: #065F46; background: #ECFDF5; padding: 7px 12px; border-left: 4px solid #059669; margin-bottom: 8px; }}
+	.texto {{ font-size: 13.5px; color: #334155; padding: 0 6px; }}
+	.rodape {{ margin-top: 30px; border-top: 1px solid #CBD5E1; padding-top: 10px; font-size: 11px; color: #64748B; }}
+	@media print {{ body {{ margin: 18px; }} }}
+</style>
+</head>
+<body>
+	<div class="header">
+		<h1>DOSSIÊ EXECUTIVO DE ALOCAÇÃO PATRIMONIAL</h1>
+		<p>Cliente: <strong>{html.escape(b['nome'])}</strong> · Emitido em {data_hoje}</p>
+	</div>
+	<div class="grid">
+		<div class="card"><div class="rot">Capital Aportado</div><div class="val">{brl(b['capital'])}</div></div>
+		<div class="card"><div class="rot">Perfil & Prazo</div><div class="val">{html.escape(b['perfil'])} · {html.escape(b['prazo'].split('(')[0].strip())}</div></div>
+		<div class="card"><div class="rot">Renda Anual Est.</div><div class="val">{brl(renda_anual)}</div></div>
+		<div class="card"><div class="rot">Renda Mensal Est.</div><div class="val">{brl(renda_anual / 12)}</div></div>
+	</div>
+	{blocos_html}
+	<div class="rodape">Documento gerado pelo Comitê de Análise Interna. Material educativo e de simulação patrimonial; não constitui oferta pública ou recomendação regulada.</div>
+</body>
+</html>"""
+
+
+def aba_gestora(resultados):
+	titulo_secao("🏢 Gestora de Investimentos — Comitê de Clientes")
+	st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
+
+	if "historico_gestora" not in st.session_state:
+		st.session_state["historico_gestora"] = []
+
+	with st.form("form_briefing_cliente"):
+		c1, c2 = st.columns(2)
+		with c1:
+			proximo_num = len(st.session_state["historico_gestora"]) + 1
+			nome_cliente = st.text_input("Nome ou Código do Cliente", value=f"Cliente #{proximo_num:02d}")
+			capital = st.number_input("Capital para Aporte (R$)", min_value=100.0, value=50000.0, step=1000.0)
+			prazo = st.selectbox(
+				"Horizonte de Tempo",
+				["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 5 anos)", "Longo Prazo (acima de 5 anos)"]
+			)
+		with c2:
+			perfil = st.selectbox(
+				"Perfil de Risco",
+				["Conservador", "Moderado", "Arrojado"]
+			)
+			objetivo = st.selectbox(
 				"Objetivo Principal",
 				["Renda Passiva (Dividendos/Juros)", "Crescimento de Patrimônio", "Proteção Cambial e Reserva", "Operações / Curto Prazo"]
 			)
@@ -3224,55 +3375,34 @@ def aba_gestora(resultados):
 		with st.spinner("Reunindo os 6 departamentos (Planejamento, Renda Fixa, B3, Global/Forex/Cripto, Risco e Diretoria)..."):
 			try:
 				pareceres = _gerar_dossie_gestora(briefing, resultados)
-				st.session_state["briefing_atual"] = briefing
-				st.session_state["pareceres_gestora"] = pareceres
+				registro = {"briefing": briefing, "pareceres": pareceres}
+				st.session_state["historico_gestora"].append(registro)
+				st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
 			except Exception as erro:
 				st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
 
-	if "pareceres_gestora" in st.session_state and "briefing_atual" in st.session_state:
-		b = st.session_state["briefing_atual"]
-		p = st.session_state["pareceres_gestora"]
-		st.success(f"Dossiê de **{b['nome']}** ({brl(b['capital'])} · Perfil {b['perfil']}) concluído pelo Comitê!")
+	historico = st.session_state["historico_gestora"]
+	if historico:
+		st.divider()
+		if len(historico) > 1:
+			opcoes_hist = [
+				f"{i + 1}. {item['briefing']['nome']} ({brl(item['briefing']['capital'])} · {item['briefing']['perfil']})"
+				for i, item in enumerate(historico)
+			]
+			idx_padrao = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
+			escolhido_hist = st.selectbox("📁 Histórico de Clientes Atendidos na Sessão", opcoes_hist, index=idx_padrao)
+			idx_atual = opcoes_hist.index(escolhido_hist)
+		else:
+			idx_atual = 0
 
-		sub_abas = st.tabs([
-			"1. Alocação",
-			"2. Renda Fixa",
-			"3. B3 (Ações/FIIs)",
-			"4. Global (Forex/Cripto)",
-			"5. Advogado do Diabo",
-			"6. Dossiê Final"
-		])
+		item_atual = historico[idx_atual]
+		b = item_atual["briefing"]
+		p = item_atual["pareceres"]
+		renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
 
-		with sub_abas[0]:
-			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
-		with sub_abas[1]:
-			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_fixa", "")}\n\n</div>', unsafe_allow_html=True)
-		with sub_abas[2]:
-			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_variavel", "")}\n\n</div>', unsafe_allow_html=True)
-		with sub_abas[3]:
-			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("global_cripto", "")}\n\n</div>', unsafe_allow_html=True)
-		with sub_abas[4]:
-			st.markdown(f'<div class="caixa-parecer" style="border-top-color:#FF5252;">\n\n{p.get("advogado_diabo", "")}\n\n</div>', unsafe_allow_html=True)
-		with sub_abas[5]:
-			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+		# Cartões Executivos no topo do Dossiê
+		st.markdown(f"""
 
-			relatorio_completo = (
-				f"# DOSSIÊ DE INVESTIMENTOS — {b['nome'].upper()}\n"
-				f"Capital: {brl(b['capital'])} | Perfil: {b['perfil']} | Prazo: {b['prazo']} | Objetivo: {b['objetivo']}\n\n"
-				f"## 1. PLANEJAMENTO & ALOCAÇÃO\n{p.get('alocacao', '')}\n\n"
-				f"## 2. MESA DE RENDA FIXA\n{p.get('renda_fixa', '')}\n\n"
-				f"## 3. MESA DE RENDA VARIÁVEL (B3)\n{p.get('renda_variavel', '')}\n\n"
-				f"## 4. MESA GLOBAL (CÂMBIO/FOREX & CRIPTO)\n{p.get('global_cripto', '')}\n\n"
-				f"## 5. COMITÊ DE RISCO (ADVOGADO DO DIABO)\n{p.get('advogado_diabo', '')}\n\n"
-				f"## 6. PARECER DA DIRETORIA EXECUTIVA\n{p.get('diretoria', '')}\n"
-			)
-			st.download_button(
-				"📥 Baixar Dossiê Completo do Cliente (.md / texto)",
-				data=relatorio_completo.encode("utf-8"),
-				file_name=f"dossie_{b['nome'].lower().replace(' ', '_')}.md",
-				mime="text/markdown",
-				use_container_width=True,
-			)
 
 def main():
 	barra_lateral()
