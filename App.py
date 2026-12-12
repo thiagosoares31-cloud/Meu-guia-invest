@@ -3178,28 +3178,7 @@ OBRIGATÓRIO: Responda EXCLUSIVAMENTE em formato JSON válido, sem texto antes o
 		raise RuntimeError(f"Erro na API do Gemini ({resp.status_code}): {resp.text}")
 
 	texto_json = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-	return json.loads(texto_json)
-
-
-def aba_gestora(resultados):
-	titulo_secao("🏢 Gestora de Investimentos — Comitê de Clientes")
-	st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
-
-	with st.form("form_briefing_cliente"):
-		c1, c2 = st.columns(2)
-		with c1:
-			nome_cliente = st.text_input("Nome ou Código do Cliente", value="Cliente #01")
-			capital = st.number_input("Capital para Aporte (R$)", min_value=100.0, value=50000.0, step=1000.0)
-			prazo = st.selectbox(
-				"Horizonte de Tempo",
-				["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 5 anos)", "Longo Prazo (acima de 5 anos)"]
-			)
-		with c2:
-			perfil = st.selectbox(
-				"Perfil de Risco",
-				["Conservador", "Moderado", "Arrojado"]
-			)
-			objetivo = st.selectbox(
+ 
 def _gerar_dossie_gestora(briefing, resultados):
 	api_key = st.secrets.get("GEMINI_API_KEY")
 	if not api_key:
@@ -3380,28 +3359,96 @@ def aba_gestora(resultados):
 				st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
 			except Exception as erro:
 				st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
-
-	historico = st.session_state["historico_gestora"]
+				
+		historico = st.session_state["historico_gestora"]
 	if historico:
 		st.divider()
+		idx_atual = 0
 		if len(historico) > 1:
 			opcoes_hist = [
 				f"{i + 1}. {item['briefing']['nome']} ({brl(item['briefing']['capital'])} · {item['briefing']['perfil']})"
 				for i, item in enumerate(historico)
 			]
 			idx_padrao = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
-			escolhido_hist = st.selectbox("📁 Histórico de Clientes Atendidos na Sessão", opcoes_hist, index=idx_padrao)
+			escolhido_hist = st.selectbox("Histórico de Clientes Atendidos na Sessão", opcoes_hist, index=idx_padrao)
 			idx_atual = opcoes_hist.index(escolhido_hist)
-		else:
-			idx_atual = 0
 
-		item_atual = historico[idx_atual]
-		b = item_atual["briefing"]
-		p = item_atual["pareceres"]
+		b = historico[idx_atual]["briefing"]
+		p = historico[idx_atual]["pareceres"]
 		renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
 
-		# Cartões Executivos no topo do Dossiê
-		st.markdown(f"""
+		m1, m2, m3, m4 = st.columns(4)
+		m1.metric("Cliente", f"{b['nome']} ({b['perfil']})")
+		m2.metric("Capital Aportado", brl(b["capital"]))
+		m3.metric("Renda Anual Est.", brl(renda_anual))
+		m4.metric("Renda Mensal Est.", brl(renda_anual / 12))
+
+		sub_abas = st.tabs([
+			"1. Alocação",
+			"2. Renda Fixa",
+			"3. B3 (Ações/FIIs)",
+			"4. Global (Forex/Cripto)",
+			"5. Advogado do Diabo",
+			"6. Dossiê Final"
+		])
+
+		with sub_abas[0]:
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
+		with sub_abas[1]:
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_fixa", "")}\n\n</div>', unsafe_allow_html=True)
+		with sub_abas[2]:
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_variavel", "")}\n\n</div>', unsafe_allow_html=True)
+		with sub_abas[3]:
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("global_cripto", "")}\n\n</div>', unsafe_allow_html=True)
+		with sub_abas[4]:
+			st.markdown(f'<div class="caixa-parecer" style="border-top-color:#FF5252;">\n\n{p.get("advogado_diabo", "")}\n\n</div>', unsafe_allow_html=True)
+		with sub_abas[5]:
+			st.markdown(f'<div class="caixa-parecer">\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+
+		html_relatorio = _montar_html_relatorio(b, p, renda_anual)
+		nome_arquivo = f"dossie_{b['nome'].lower().replace(' ', '_').replace('#', '')}.html"
+		st.download_button(
+			"Baixar Dossiê Executivo para Imprimir / Salvar PDF (.html)",
+			data=html_relatorio.encode("utf-8"),
+			file_name=nome_arquivo,
+			mime="text/html",
+			use_container_width=True,
+		)
+
+def main():
+	barra_lateral()
+	cabecalho()
+	resultados = carregar_acoes(st.session_state.tickers)
+	variacoes = painel_resumo(st.session_state.tickers)
+	painel_radar(resultados, variacoes)
+	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
+		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário", "Gestora"])
+	with abas[0]:
+		aba_ranking(resultados)
+	with abas[1]:
+		aba_raiox(resultados)
+	with abas[2]:
+		aba_preco_teto(resultados)
+	with abas[3]:
+		aba_batalha(resultados)
+	with abas[4]:
+		aba_daytrade(st.session_state.tickers)
+	with abas[5]:
+		aba_fiis()
+	with abas[6]:
+		aba_noticias()
+	with abas[7]:
+		aba_minha_carteira(resultados)
+	with abas[8]:
+		aba_simulador_renda_passiva()
+	with abas[9]:
+		aba_renda_fixa()
+	with abas[10]:
+		aba_calendario()
+	with abas[11]:
+		aba_gestora(resultados)
+
+main()
 
 
 def main():
