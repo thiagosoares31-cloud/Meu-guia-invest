@@ -1545,11 +1545,29 @@ def aba_minha_carteira(resultados):
 		return
 	lucro_total = patrimonio - custo
 	retorno = lucro_total / custo * 100 if custo else 0.0
-	m1, m2, m3, m4 = st.columns(4)
-	m1.metric("Patrimônio Total Atual", brl(patrimonio))
-	m2.metric("Lucro/Prejuízo", brl(lucro_total), f"{retorno:+.2f}%")
-	m3.metric("Dividendos Anuais Estimados", brl(dividendos_estimados))
-	m4.metric("Renda Mensal Estimada", brl(dividendos_estimados / 12))
+	cor_lucro = "#00E676" if lucro_total >= 0 else "#FF5252"
+	st.markdown(f"""
+	<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0;">
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Patrimônio Atual</div>
+			<div style="color: #FAFAFA; font-size: 17px; font-weight: 800; margin-top: 2px;">{brl(patrimonio)}</div>
+		</div>
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid {cor_lucro}; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Lucro / Prejuízo</div>
+			<div style="color: {cor_lucro}; font-size: 17px; font-weight: 800; margin-top: 2px;">{brl(lucro_total)}</div>
+			<div style="color: {cor_lucro}; font-size: 11px; font-weight: 600;">{retorno:+.2f}%</div>
+		</div>
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Dividendos Anuais</div>
+			<div style="color: #FAFAFA; font-size: 17px; font-weight: 800; margin-top: 2px;">{brl(dividendos_estimados)}</div>
+		</div>
+		<div style="background: #0F172A; border: 1px solid #1E293B; border-left: 3px solid #00E676; border-radius: 8px; padding: 12px;">
+			<div style="color: #94A3B8; font-size: 11px; text-transform: uppercase;">Renda Mensal Est.</div>
+			<div style="color: #00E676; font-size: 17px; font-weight: 800; margin-top: 2px;">{brl(dividendos_estimados / 12)}</div>
+		</div>
+	</div>
+	""", unsafe_allow_html=True)
+
 	tabela = pd.DataFrame(linhas)
 	tabela_html(tabela, formatos={
 		"Quantidade": lambda v: num_br(v, 4),
