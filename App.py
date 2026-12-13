@@ -1455,7 +1455,7 @@ def painel_radar(resultados, variacoes):
 	st.markdown(html_radar, unsafe_allow_html=True)
 
 
- def carteira_demonstracao():
+def carteira_demonstracao():
 	return [
 		{"ticker": "PETR4", "quantidade": 100.0, "preco_medio": 34.50},
 		{"ticker": "VALE3", "quantidade": 50.0, "preco_medio": 62.00},
