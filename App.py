@@ -1455,45 +1455,43 @@ def painel_radar(resultados, variacoes):
 	st.markdown(html_radar, unsafe_allow_html=True)
 
 
-def carteira_demonstracao():
-    return [
-        {"ticker": "PETR4", "quantidade": 100.0, "preco_medio": 34.50},
-        {"ticker": "VALE3", "quantidade": 50.0, "preco_medio": 62.00},
-        {"ticker": "WEGE3", "quantidade": 80.0, "preco_medio": 41.20},
-        {"ticker": "ITUB4", "quantidade": 120.0, "preco_medio": 31.80},
-        {"ticker": "HGLG11", "quantidade": 25.0, "preco_medio": 158.00},
-    ]
-
+ def carteira_demonstracao():
+	return [
+		{"ticker": "PETR4", "quantidade": 100.0, "preco_medio": 34.50},
+		{"ticker": "VALE3", "quantidade": 50.0, "preco_medio": 62.00},
+		{"ticker": "WEGE3", "quantidade": 80.0, "preco_medio": 41.20},
+		{"ticker": "ITUB4", "quantidade": 120.0, "preco_medio": 31.80},
+		{"ticker": "HGLG11", "quantidade": 25.0, "preco_medio": 158.00},
+	]
 
 def inicializar_carteira():
-    if "modo_real_ativo" not in st.session_state:
-        st.session_state.modo_real_ativo = False
-    if "minha_carteira" not in st.session_state:
-        st.session_state.minha_carteira = carteira_demonstracao()
-
+	if "modo_real_ativo" not in st.session_state:
+		st.session_state.modo_real_ativo = False
+	if "minha_carteira" not in st.session_state:
+		st.session_state.minha_carteira = carteira_demonstracao()
 
 def aba_minha_carteira(resultados):
-    inicializar_carteira()
+	inicializar_carteira()
 
-    with st.expander("🔐 Acesso do Proprietário (Modo Real)"):
-        senha_digitada = st.text_input("Digite sua senha para usar sua carteira real:", type="password")
+	with st.expander("🔐 Acesso do Proprietário (Modo Real)"):
+		senha_digitada = st.text_input("Digite sua senha para usar sua carteira real:", type="password")
 
-    senha_correta = st.secrets.get("SENHA_CARTEIRA", "1234")
-    autenticado = (senha_digitada == senha_correta and senha_digitada != "")
+	senha_correta = st.secrets.get("SENHA_CARTEIRA", "1234")
+	autenticado = (senha_digitada == senha_correta and senha_digitada != "")
 
-    if autenticado and not st.session_state.modo_real_ativo:
-        st.session_state.minha_carteira = []
-        st.session_state.modo_real_ativo = True
-    elif not autenticado and st.session_state.modo_real_ativo:
-        st.session_state.minha_carteira = carteira_demonstracao()
-        st.session_state.modo_real_ativo = False
+	if autenticado and not st.session_state.modo_real_ativo:
+		st.session_state.minha_carteira = []
+		st.session_state.modo_real_ativo = True
+	elif not autenticado and st.session_state.modo_real_ativo:
+		st.session_state.minha_carteira = carteira_demonstracao()
+		st.session_state.modo_real_ativo = False
 
-    if st.session_state.modo_real_ativo:
-        st.success("🔓 Modo Privado ativado: importe seu CSV ou adicione suas posições reais.")
-    else:
-        st.info("ℹ️ **Modo Demonstração:** Os valores exibidos abaixo são fictícios, apenas para visualização do portfólio.")
+	if st.session_state.modo_real_ativo:
+		st.success("🔓 Modo Privado ativado: importe seu CSV ou adicione suas posições reais.")
+	else:
+		st.info("ℹ️ **Modo Demonstração:** Os valores exibidos abaixo são fictícios, apenas para visualização do portfólio.")
 
-    titulo_secao("Adicionar posição")
+	titulo_secao("Adicionar posição")
 
 	if not resultados:
 		st.info("Carregue as ações para habilitar a inclusão de posições.")
