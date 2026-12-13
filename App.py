@@ -237,17 +237,53 @@ def normalizar(texto):
 	return ticker
 
 
+import requests
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def buscar_dados(ticker):
+	token = st.secrets.get("BRAPI_TOKEN", "")
+	simbolo = ticker.replace(".SA", "")
+	url = "https://" + "brapi.dev/api/quote/" + simbolo + "?fundamental=true&dividends=true"
+	if token:
+		url += "&token=" + token
+	try:
+		resp = requests.get(url, timeout=8)
+		if resp.status_code == 200:
+			res = resp.json().get("results", [])
+			if res:
+				item = res[0]
+				preco = numero(item.get("regularMarketPrice"))
+				if preco is not None:
+					dy = numero(item.get("dividendYield"))
+					return {
+						"nome": item.get("longName") or item.get("shortName") or ticker,
+						"preco": preco,
+						"trailingPE": numero(item.get("priceEarnings")),
+						"priceToBook": numero(item.get("priceToBook")),
+						"enterpriseToEbitda": None,
+						"dividendYield": dy / 100 if dy is not None else None,
+						"returnOnEquity": numero(item.get("returnOnEquity")),
+						"returnOnAssets": None,
+						"profitMargins": numero(item.get("profitMargins")),
+						"ebitdaMargins": None,
+						"debtToEquity": None,
+						"currentRatio": None,
+						"lpa": numero(item.get("earningsPerShare")),
+						"vpa": None,
+						"setor": SETORES_PT.get(item.get("sector"), item.get("sector") or "B3"),
+						"banco": "bank" in str(item.get("industry", "")).lower(),
+						"data_ultimo_dividendo": "N/D",
+						"valor_ultimo_dividendo": None,
+					}
+	except Exception:
+		pass
+
 	info = yf.Ticker(ticker).info or {}
 	preco = numero(info.get("currentPrice")) or numero(info.get("regularMarketPrice"))
 	if preco is None:
 		raise ValueError(f"Sem cotação para {ticker}")
 	dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
-	# O Yahoo entrega estes dois em percentual
 	if dados["dividendYield"] is not None:
-		# O Yahoo normalmente entrega DY como fração (0,05 = 5%); normaliza
-		# também respostas em percentual inteiro (5 = 5%).
 		if dados["dividendYield"] > 1:
 			dados["dividendYield"] /= 100
 	else:
@@ -255,14 +291,6 @@ def buscar_dados(ticker):
 	if dados["debtToEquity"] is not None:
 		dados["debtToEquity"] /= 100
 	setor = info.get("sector")
-	data_ultimo_dividendo = info.get("lastDividendDate")
-	if data_ultimo_dividendo is not None:
-		try:
-			data_ultimo_dividendo = pd.to_datetime(
-				data_ultimo_dividendo, unit="s" if isinstance(data_ultimo_dividendo, (int, float)) else None
-			).strftime("%d/%m/%Y")
-		except Exception:
-			data_ultimo_dividendo = "N/D"
 	dados.update({
 		"nome": info.get("longName") or info.get("shortName") or ticker,
 		"preco": preco,
@@ -270,10 +298,11 @@ def buscar_dados(ticker):
 		"vpa": numero(info.get("bookValue")),
 		"setor": SETORES_PT.get(setor, setor or "Não informado"),
 		"banco": "bank" in str(info.get("industry", "")).lower(),
-		"data_ultimo_dividendo": data_ultimo_dividendo or "N/D",
+		"data_ultimo_dividendo": "N/D",
 		"valor_ultimo_dividendo": numero(info.get("lastDividendValue")),
 	})
 	return dados
+
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
