@@ -287,8 +287,9 @@ def _buscar_fundamentus(simbolo):
 		"returnOnAssets": _num_br(mapa.get("ROIC")),
 		"profitMargins": _num_br(mapa.get("Marg. Líquida")),
 		"ebitdaMargins": _num_br(mapa.get("Marg. EBIT")),
-		"debtToEquity": _num_br(mapa.get("Div. Bruta/ Patrim.")) or _num_br(mapa.get("Dív. Bruta/ Patrim.")),
-		"currentRatio": _num_br(mapa.get("Liquidez Corr.")),
+	    "debtToEquity": next((_num_br(v) for k, v in mapa.items() if "Patrim" in k and ("Div" in k or "Dív" in k)), None),
+		"currentRatio": next((_num_br(v) for k, v in mapa.items() if "Liquidez" in k), None),
+
 		"lpa": _num_br(mapa.get("LPA")),
 		"vpa": _num_br(mapa.get("VPA")),
 		"setor": setor_raw,
