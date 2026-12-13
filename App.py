@@ -77,7 +77,7 @@ span[data-baseweb="tag"] [role="presentation"]:hover {
 <div class="topo">
 	<span class="marca">B3</span>
 	<span class="nome">Análise Fundamentalista</span>
-	<span class="info"><span class="ponto"></span>Yahoo Finance</span>
+	<span class="info"><span class="ponto"></span>Brapi · Twelve Data · Yahoo Finance</span>
 </div>
 """
 
