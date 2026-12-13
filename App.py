@@ -385,13 +385,29 @@ def carregar_acoes(tickers):
 			dados = buscar_dados(ticker)
 			nota, usados, detalhes = calcular_nota(dados)
 			resultados[ticker] = {**dados, "nota": nota, "usados": usados, "detalhes": detalhes}
+			time.sleep(0.12)
 		except Exception:
 			falhas.append(ticker)
 		barra.progress(i / len(tickers), text=f"Carregando {ticker}...")
+
+	if falhas:
+		time.sleep(1.5)
+		ainda_falhando = []
+		for ticker in falhas:
+			try:
+				dados = buscar_dados(ticker)
+				nota, usados, detalhes = calcular_nota(dados)
+				resultados[ticker] = {**dados, "nota": nota, "usados": usados, "detalhes": detalhes}
+				time.sleep(0.2)
+			except Exception:
+				ainda_falhando.append(ticker)
+		falhas = ainda_falhando
+
 	barra.empty()
 	if falhas:
 		st.caption(f"Sem dados no momento: {', '.join(falhas)}.")
 	return resultados
+
 
 
 def barra_lateral():
