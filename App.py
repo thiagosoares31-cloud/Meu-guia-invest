@@ -246,62 +246,107 @@ def normalizar(texto):
 
 
 import requests
+import re
+from io import StringIO
+
+def _num_br(txt):
+	if not txt:
+		return None
+	s = str(txt).strip().replace("%", "").replace(".", "").replace(",", ".")
+	if s in ("", "-", "N/D", "None"):
+		return None
+	try:
+		val = float(s)
+		return val / 100 if "%" in str(txt) else val
+	except Exception:
+		return None
+
+def _buscar_fundamentus(simbolo):
+	url = "https://" + "www." + "fundamentus" + ".com.br/detalhes.php?papel=" + simbolo
+	headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+	resp = requests.get(url, headers=headers, timeout=8)
+	if resp.status_code != 200 or "Papel" not in resp.text:
+		return {}
+	tabelas = pd.read_html(StringIO(resp.text))
+	mapa = {}
+	for df in tabelas:
+		cols = df.shape[1]
+		for i in range(0, cols - 1, 2):
+			for k, v in zip(df.iloc[:, i], df.iloc[:, i + 1]):
+				chave = str(k).replace("?", "").strip()
+				mapa[chave] = str(v).strip()
+	setor_raw = mapa.get("Setor") or "B3"
+	return {
+		"nome": mapa.get("Empresa") or simbolo,
+		"preco": _num_br(mapa.get("Cotação")),
+		"trailingPE": _num_br(mapa.get("P/L")),
+		"priceToBook": _num_br(mapa.get("P/VP")),
+		"enterpriseToEbitda": _num_br(mapa.get("EV / EBITDA")) or _num_br(mapa.get("EV/EBITDA")),
+		"dividendYield": _num_br(mapa.get("Div. Yield")),
+		"returnOnEquity": _num_br(mapa.get("ROE")),
+		"returnOnAssets": _num_br(mapa.get("ROIC")),
+		"profitMargins": _num_br(mapa.get("Marg. Líquida")),
+		"ebitdaMargins": _num_br(mapa.get("Marg. EBIT")),
+		"debtToEquity": _num_br(mapa.get("Div. Bruta/ Patrim.")) or _num_br(mapa.get("Dív. Bruta/ Patrim.")),
+		"currentRatio": _num_br(mapa.get("Liquidez Corr.")),
+		"lpa": _num_br(mapa.get("LPA")),
+		"vpa": _num_br(mapa.get("VPA")),
+		"setor": setor_raw,
+		"banco": "banco" in setor_raw.lower() or "financ" in setor_raw.lower(),
+		"data_ultimo_dividendo": "N/D",
+		"valor_ultimo_dividendo": None,
+	}
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def buscar_dados(ticker):
+	simbolo = ticker.replace(".SA", "").upper()
+	dados = {}
+	if ticker.endswith(".SA") or re.match(r"^[A-Z]{4}\d{1,2}$", simbolo):
+		try:
+			dados = _buscar_fundamentus(simbolo)
+		except Exception:
+			dados = {}
+
 	token = st.secrets.get("BRAPI_TOKEN", "")
-	simbolo = ticker.replace(".SA", "")
-	url = "https://" + "brapi.dev/api/quote/" + simbolo + "?fundamental=true&dividends=true"
+	url_brapi = "https://" + "brapi.dev/api/quote/" + simbolo + "?fundamental=true&dividends=true"
 	if token:
-		url += "&token=" + token
+		url_brapi += "&token=" + token
 	try:
-		resp = requests.get(url, timeout=8)
+		resp = requests.get(url_brapi, timeout=8)
 		if resp.status_code == 200:
 			res = resp.json().get("results", [])
 			if res:
 				item = res[0]
-				preco = numero(item.get("regularMarketPrice"))
-				if preco is not None:
-					dy = numero(item.get("dividendYield"))
-					return {
-						"nome": item.get("longName") or item.get("shortName") or ticker,
-						"preco": preco,
-						"trailingPE": numero(item.get("priceEarnings")),
-						"priceToBook": numero(item.get("priceToBook")),
-						"enterpriseToEbitda": None,
-						"dividendYield": dy / 100 if dy is not None else None,
-						"returnOnEquity": numero(item.get("returnOnEquity")),
-						"returnOnAssets": None,
-						"profitMargins": numero(item.get("profitMargins")),
-						"ebitdaMargins": None,
-						"debtToEquity": None,
-						"currentRatio": None,
-						"lpa": numero(item.get("earningsPerShare")),
-						"vpa": None,
-						"setor": SETORES_PT.get(item.get("sector"), item.get("sector") or "B3"),
-						"banco": "bank" in str(item.get("industry", "")).lower(),
-						"data_ultimo_dividendo": "N/D",
-						"valor_ultimo_dividendo": None,
-					}
+				preco_brapi = numero(item.get("regularMarketPrice"))
+				if preco_brapi is not None:
+					dados["preco"] = preco_brapi
+				if not dados.get("nome"):
+					dados["nome"] = item.get("longName") or item.get("shortName") or ticker
+				if dados.get("trailingPE") is None:
+					dados["trailingPE"] = numero(item.get("priceEarnings"))
+				if dados.get("priceToBook") is None:
+					dados["priceToBook"] = numero(item.get("priceToBook"))
+				if dados.get("lpa") is None:
+					dados["lpa"] = numero(item.get("earningsPerShare"))
 	except Exception:
 		pass
 
-		info = {}
-	try:
-		info = yf.Ticker(ticker).info or {}
-	except Exception:
-		info = {}
+	if dados.get("preco") is not None:
+		for chave in INDICADORES:
+			dados.setdefault(chave, None)
+		dados.setdefault("nome", ticker)
+		dados.setdefault("lpa", None)
+		dados.setdefault("vpa", None)
+		dados.setdefault("setor", "B3")
+		dados.setdefault("banco", False)
+		dados.setdefault("data_ultimo_dividendo", "N/D")
+		dados.setdefault("valor_ultimo_dividendo", None)
+		return dados
+
+	info = yf.Ticker(ticker).info or {}
 	preco = numero(info.get("currentPrice")) or numero(info.get("regularMarketPrice"))
 	if preco is None:
-		try:
-			hist = yf.Ticker(ticker).history(period="5d")["Close"].dropna()
-			if not hist.empty:
-				preco = numero(hist.iloc[-1])
-		except Exception:
-			pass
-	if preco is None:
 		raise ValueError(f"Sem cotação para {ticker}")
-
 	dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
 	if dados["dividendYield"] is not None:
 		if dados["dividendYield"] > 1:
@@ -322,7 +367,6 @@ def buscar_dados(ticker):
 		"valor_ultimo_dividendo": numero(info.get("lastDividendValue")),
 	})
 	return dados
-
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
