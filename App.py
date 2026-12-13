@@ -28,7 +28,7 @@ CSS_CABECALHO = """
 <style>
 .block-container { padding-top: 2.5rem !important; }
 .topo {
-	display: flex; align-items: center; gap: 10px;
+	display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
 	padding: 28px 0 10px 0; margin-bottom: 8px;
 	border-bottom: 1px solid rgba(250, 204, 21, 0.28);
 	font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -42,7 +42,14 @@ CSS_CABECALHO = """
 }
 .topo .info {
 	margin-left: auto; color: #71717A; font-size: 0.68rem;
-	letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+	letter-spacing: 0.08em; text-transform: uppercase; white-space: normal;
+}
+@media (max-width: 640px) {
+	.topo .info {
+		flex-basis: 100%;
+		margin-left: 0;
+		margin-top: 2px;
+	}
 }
 .topo .ponto {
 	display: inline-block; width: 6px; height: 6px; border-radius: 50%;
@@ -80,6 +87,7 @@ span[data-baseweb="tag"] [role="presentation"]:hover {
 	<span class="info"><span class="ponto"></span>Brapi · Twelve Data · Yahoo Finance</span>
 </div>
 """
+
 
 
 def cabecalho():
