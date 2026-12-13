@@ -1493,9 +1493,7 @@ def aba_minha_carteira(resultados):
 
 	titulo_secao("Adicionar posição")
 
-	if not resultados:
-		st.info("Carregue as ações para habilitar a inclusão de posições.")
-		return
+	 
 	with st.form("form_adicionar_posicao", clear_on_submit=True):
 		c1, c2, c3 = st.columns([2, 1, 1])
 		ticker = c1.selectbox("Ticker", list(resultados), format_func=lambda t: t.replace(".SA", ""))
