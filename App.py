@@ -256,6 +256,9 @@ def _num_br(txt):
 	if "," in s:
 		s = s.replace(".", "").replace(",", ".")
 
+	if "," in s:
+		s = s.replace(".", "").replace(",", ".")
+
 	if s in ("", "-", "N/D", "None"):
 		return None
 	try:
