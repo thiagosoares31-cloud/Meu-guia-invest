@@ -286,10 +286,22 @@ def buscar_dados(ticker):
 	except Exception:
 		pass
 
-	info = yf.Ticker(ticker).info or {}
+		info = {}
+	try:
+		info = yf.Ticker(ticker).info or {}
+	except Exception:
+		info = {}
 	preco = numero(info.get("currentPrice")) or numero(info.get("regularMarketPrice"))
 	if preco is None:
+		try:
+			hist = yf.Ticker(ticker).history(period="5d")["Close"].dropna()
+			if not hist.empty:
+				preco = numero(hist.iloc[-1])
+		except Exception:
+			pass
+	if preco is None:
 		raise ValueError(f"Sem cotação para {ticker}")
+
 	dados = {chave: numero(info.get(chave)) for chave in INDICADORES}
 	if dados["dividendYield"] is not None:
 		if dados["dividendYield"] > 1:
