@@ -973,28 +973,42 @@ def gerar_parecer_macro():
 		st.error("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
 		return
 
-	ativos_macro = {
-		"Dólar Index (DXY)": "DX-Y.NYB",
-		"Dólar/Real (USD/BRL)": "USDBRL=X",
-		"Euro/Dólar (EUR/USD)": "EURUSD=X",
-		"Dólar/Iene (USD/JPY)": "USDJPY=X",
-		"Juros EUA 10 Anos (Treasury)": "^TNX",
-		"S&P 500": "^GSPC",
-		"Nasdaq 100": "^NDX",
-		"Ouro (Gold)": "GC=F",
-		"Petróleo Brent": "BZ=F",
-	}
+		td_key = st.secrets.get("TWELVEDATA_KEY", "")
+	ativos_macro = [
+		("Dólar Index (DXY)", "DXY", "DX-Y.NYB"),
+		("Dólar/Real (USD/BRL)", "USD/BRL", "USDBRL=X"),
+		("Euro/Dólar (EUR/USD)", "EUR/USD", "EURUSD=X"),
+		("Dólar/Iene (USD/JPY)", "USD/JPY", "USDJPY=X"),
+		("Juros EUA 10 Anos (Treasury)", "TNX", "^TNX"),
+		("S&P 500", "SPX", "^GSPC"),
+		("Nasdaq 100", "NDX", "^NDX"),
+		("Ouro (Gold)", "XAU/USD", "GC=F"),
+		("Petróleo Brent", "BRENT", "BZ=F"),
+	]
 	resumo_mercado = list()
-	for nome, simbolo in ativos_macro.items():
-		try:
-			hist = yf.Ticker(simbolo).history(period="2d")
-			if len(hist) >= 2:
-				atual = hist["Close"].iloc[-1]
-				anterior = hist["Close"].iloc[-2]
-				var = (atual / anterior - 1) * 100
-				resumo_mercado.append(f"- {nome}: {atual:.2f} ({var:+.2f}%)")
-		except Exception:
-			continue
+	base_td = "https://" + "api." + "twelvedata" + ".com/quote?symbol="
+	for nome, sim_td, sim_yf in ativos_macro:
+		atual, var = None, None
+		if td_key:
+			try:
+				r_td = requests.get(base_td + sim_td + "&apikey=" + td_key, timeout=6).json()
+				if r_td.get("close") and r_td.get("percent_change"):
+					atual = float(r_td["close"])
+					var = float(r_td["percent_change"])
+			except Exception:
+				pass
+		if atual is None:
+			try:
+				hist = yf.Ticker(sim_yf).history(period="2d")
+				if len(hist) >= 2:
+					atual = float(hist["Close"].iloc[-1])
+					anterior = float(hist["Close"].iloc[-2])
+					var = (atual / anterior - 1) * 100
+			except Exception:
+				continue
+		if atual is not None and var is not None:
+			resumo_mercado.append(f"- {nome}: {atual:.2f} ({var:+.2f}%)")
+
 
 	manchetes = list()
 	try:
