@@ -287,8 +287,8 @@ def _buscar_fundamentus(simbolo):
 		"returnOnAssets": _num_br(mapa.get("ROIC")),
 		"profitMargins": _num_br(mapa.get("Marg. Líquida")),
 		"ebitdaMargins": _num_br(mapa.get("Marg. EBIT")),
-	    "debtToEquity": _num_br(re.search(r"Patrim\.?</span></td>\s*<td[^>]*><span[^>]*>([^<]+)", resp.text).group(1)) if re.search(r"Patrim\.?</span></td>\s*<td[^>]*><span[^>]*>([^<]+)", resp.text) else None,
-		"currentRatio": _num_br(re.search(r"Liquidez Corr\.?</span></td>\s*<td[^>]*><span[^>]*>([^<]+)", resp.text).group(1)) if re.search(r"Liquidez Corr\.?</span></td>\s*<td[^>]*><span[^>]*>([^<]+)", resp.text) else None,
+	    "debtToEquity": next((_num_br(v) for k, v in mapa.items() if "patrim" in sem_acento(k)), None),
+		"currentRatio": next((_num_br(v) for k, v in mapa.items() if "liquidez" in sem_acento(k)), None),
 
 
 		"lpa": _num_br(mapa.get("LPA")),
@@ -1055,7 +1055,7 @@ def gerar_parecer_macro():
 		st.error("Chave GEMINI_API_KEY não encontrada nos Secrets do Streamlit Cloud.")
 		return
 
-		td_key = st.secrets.get("TWELVEDATA_KEY", "")
+	td_key = st.secrets.get("TWELVEDATA_KEY", "")
 	ativos_macro = [
 		("Dólar Index (DXY)", "DXY", "DX-Y.NYB"),
 		("Dólar/Real (USD/BRL)", "USD/BRL", "USDBRL=X"),
