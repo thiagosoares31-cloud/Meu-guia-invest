@@ -273,7 +273,8 @@ def _buscar_fundamentus(simbolo):
 	resp = requests.get(url, headers=headers, timeout=8)
 	if resp.status_code != 200 or "Papel" not in resp.text:
 		return {}
-	tabelas = pd.read_html(StringIO(resp.text))
+	tabelas = pd.read_html(StringIO(resp.text), decimal=",", thousands=".")
+
 	mapa = {}
 	for df in tabelas:
 		cols = df.shape[1]
