@@ -252,7 +252,10 @@ from io import StringIO
 def _num_br(txt):
 	if not txt:
 		return None
-	s = str(txt).strip().replace("%", "").replace(".", "").replace(",", ".")
+	s = str(txt).strip().replace("%", "")
+	if "," in s:
+		s = s.replace(".", "").replace(",", ".")
+
 	if s in ("", "-", "N/D", "None"):
 		return None
 	try:
