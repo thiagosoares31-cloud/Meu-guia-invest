@@ -503,7 +503,7 @@ def barra_lateral():
 		st.caption("Dados: Yahoo Finance e Money Times. Não é recomendação.")
 
 
-def aba_ranking(resultados):
+def aba_ranking(resultados,variacoes=None ):
 	if not resultados:
 		st.info("Nenhuma ação carregada.")
 		return
@@ -577,7 +577,8 @@ def aba_ranking(resultados):
 		valores = [
 			f'<td class="ticker">{html.escape(str(linha["Ticker"]))}</td>',
 			f'<td class="setor">{html.escape(str(linha["Setor"]))}</td>',
-			f'<td>{brl(numero(linha["Cotação"]))}</td>',
+			f'<td>{brl(numero(linha["Cotação"]))}<br><span style="font-size:12px;font-weight:700;color:{"#00E676" if (v := (variacoes or {}).get(str(linha["Ticker"]))) is not None and v >= 0 else ("#EF4444" if v is not None else "#71717A")};">{"▲ " + pct(v) if v is not None and v >= 0 else ("▼ " + pct(v) if v is not None else "")}</span></td>',
+
 			'<td class="nota-cell"><div class="nota-linha">'
 			f'<div class="nota-barra"><div class="nota-preenchida" style="width:{largura:.1f}%;background:{cor};"></div></div>'
 			f'<span class="nota-numero">{nota_txt}</span></div></td>',
@@ -3551,8 +3552,10 @@ def main():
 	painel_radar(resultados, variacoes)
 	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
 		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário", "Gestora"])
+	
 	with abas[0]:
-		aba_ranking(resultados)
+		aba_ranking(resultados, variacoes)
+
 	with abas[1]:
 		 aba_raiox(resultados, variacoes)
 
