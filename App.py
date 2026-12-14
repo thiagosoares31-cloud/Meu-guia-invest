@@ -767,7 +767,7 @@ def mostrar_historico_indicador(ticker, indicador, atuais):
 	except Exception as erro:
 		st.warning(f"Não foi possível carregar o histórico deste indicador: {erro}")
 
-def aba_raiox(resultados):
+ def aba_raiox(resultados, variacoes=None):
 	if not resultados:
 		st.info("Nenhuma ação carregada.")
 		return
@@ -779,20 +779,33 @@ def aba_raiox(resultados):
 	nota_val = r["nota"]
 	nota_txt = "Sem nota" if nota_val is None else f"{nota_val:.1f} / 10".replace(".", ",")
 	cor_nota = "#71717A" if nota_val is None else ("#00E676" if nota_val >= 7 else ("#FACC15" if nota_val >= 5 else "#EF4444"))
+
+	ticker_limpo = escolhido.replace(".SA", "")
+	var_dia = (variacoes or {}).get(ticker_limpo)
+	if var_dia is not None:
+		classe_var = "alta" if var_dia >= 0 else "baixa"
+		seta_var = "▲" if var_dia >= 0 else "▼"
+		var_html = f'<div class="raiox-var {classe_var}">{seta_var} {pct(var_dia)}</div>'
+	else:
+		var_html = '<div class="raiox-var nd">sem dado</div>'
+
 	st.markdown(f"""
 	<style>
 	.raiox-cards {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 14px; }}
 	.raiox-card {{ background: #0F172A; border: 1px solid #1E293B; border-top: 2px solid #00E676; border-radius: 10px; padding: 10px 12px; }}
 	.raiox-rot {{ color: #94A3B8; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }}
 	.raiox-val {{ color: #FAFAFA; font-size: 18px; font-weight: 800; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+	.raiox-var {{ font-size: 13px; font-weight: 700; margin-top: 2px; white-space: nowrap; }}
 	@media (max-width: 520px) {{ .raiox-cards {{ grid-template-columns: 1fr 1fr; }} .raiox-card:last-child {{ grid-column: span 2; }} .raiox-val {{ font-size: 16px; }} }}
 	</style>
 	<div class="raiox-cards">
-		<div class="raiox-card"><div class="raiox-rot">Cotação</div><div class="raiox-val">{html.escape(brl(r["preco"]))}</div></div>
+		<div class="raiox-card"><div class="raiox-rot">Cotação</div><div class="raiox-val">{html.escape(brl(r["preco"]))}</div>{var_html}</div>
 		<div class="raiox-card"><div class="raiox-rot">Nota Geral</div><div class="raiox-val" style="color:{cor_nota}">{html.escape(nota_txt)}</div></div>
 		<div class="raiox-card"><div class="raiox-rot">Setor</div><div class="raiox-val" style="font-size:15px">{html.escape(str(r["setor"]))}</div></div>
 	</div>
 	""", unsafe_allow_html=True)
+
+
 
 	try:
 		fechamento = buscar_historico(escolhido)["Close"].dropna()
@@ -3541,7 +3554,8 @@ def main():
 	with abas[0]:
 		aba_ranking(resultados)
 	with abas[1]:
-		aba_raiox(resultados)
+		 aba_raiox(resultados, variacoes)
+
 	with abas[2]:
 		aba_preco_teto(resultados)
 	with abas[3]:
