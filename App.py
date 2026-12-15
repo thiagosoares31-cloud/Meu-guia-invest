@@ -3778,7 +3778,7 @@ def renderizar_raiox_cliente():
     futuro_adaptado = patrimonio_atual * ((1 + retorno_hibrido_aa / 100.0) ** anos_proj)
     diferenca_patrimonial = futuro_adaptado - futuro_atual
 
-        st.markdown(
+    st.markdown(
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;">'
         f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
         f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Preservado (Manter)</div>'
