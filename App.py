@@ -3627,7 +3627,6 @@ def aba_gestora(resultados):
 
 
 def renderizar_raiox_cliente():
-    """Diagnóstico da carteira atual do cliente, impacto de taxas e eficiência."""
     titulo_secao("1. Diagnóstico da Carteira Atual & Custos Ocultos")
     st.caption("Insira os investimentos atuais do cliente (ou use os exemplos abaixo) para mostrar o impacto das taxas ao longo do tempo.")
 
@@ -3638,7 +3637,7 @@ def renderizar_raiox_cliente():
             {"produto": "Previdência Privada Antiga", "classe": "Previdência", "valor": 40000.0, "retorno_aa": 9.80, "taxa_adm": 2.5},
         ]
 
-    with st.expander("➕ Adicionar ou Editar Ativos Atuais do Cliente", expanded=False):
+    with st.expander("Adicionar ou Editar Ativos Atuais do Cliente", expanded=False):
         with st.form("form_add_ativo_cliente", clear_on_submit=True):
             c1, c2 = st.columns([2, 1])
             prod = c1.text_input("Nome do Investimento Atual", placeholder="Ex: CDB Banco X, Fundo Multimercado...")
@@ -3657,7 +3656,7 @@ def renderizar_raiox_cliente():
                 })
                 st.rerun()
 
-        if st.button("🗑️ Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
+        if st.button("Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
             st.session_state.carteira_diagnostico_cliente = []
             st.rerun()
 
@@ -3680,25 +3679,22 @@ def renderizar_raiox_cliente():
     futuro_otimizado = patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** anos_proj)
     diferenca_patrimonial = futuro_otimizado - futuro_atual
 
-    st.markdown(f"""
-    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;">
-        <div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">
-            <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Patrimônio Diagnosticado</div>
-            <div style="color:#FAFAFA;font-size:18px;font-weight:800;margin-top:2px;">{brl(patrimonio_atual)}</div>
-            <div style="color:#94A3B8;font-size:11px;">Retorno Líquido Atual: <b>{retorno_liq_ponderado:.2f}% a.a.</b></div>
-        </div>
-        <div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #FF5252;border-radius:8px;padding:12px;">
-            <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Custo Oculto em Taxas (1 Ano)</div>
-            <div style="color:#FF5252;font-size:18px;font-weight:800;margin-top:2px;">- {brl(custo_anual_taxas)} / ano</div>
-            <div style="color:#94A3B8;font-size:11px;">Dinheiro corroído apenas por taxas</div>
-        </div>
-        <div style="grid-column:span 2;background:#0F172A;border:1px solid #1E293B;border-left:4px solid #FACC15;border-radius:8px;padding:12px;">
-            <div style="color:#FACC15;font-size:11px;font-weight:800;text-transform:uppercase;">Custo de Oportunidade em {anos_proj} Anos</div>
-            <div style="color:#FAFAFA;font-size:20px;font-weight:800;margin-top:2px;">+ {brl(diferenca_patrimonial)} a mais na Carteira Otimizada</div>
-            <div style="color:#CBD5E1;font-size:12px;margin-top:2px;">Comparando a carteira atual ({retorno_liq_ponderado:.2f}% a.a.) com uma alocação eficiente ({retorno_otimizado_aa:.2f}% a.a.).</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        f'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;">'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">'
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Patrimônio Diagnosticado</div>'
+        f'<div style="color:#FAFAFA;font-size:18px;font-weight:800;margin-top:2px;">{brl(patrimonio_atual)}</div>'
+        f'<div style="color:#94A3B8;font-size:11px;">Retorno Líquido Atual: <b>{retorno_liq_ponderado:.2f}% a.a.</b></div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #FF5252;border-radius:8px;padding:12px;">'
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Custo Oculto em Taxas (1 Ano)</div>'
+        f'<div style="color:#FF5252;font-size:18px;font-weight:800;margin-top:2px;">- {brl(custo_anual_taxas)} / ano</div>'
+        f'<div style="color:#94A3B8;font-size:11px;">Dinheiro corroído apenas por taxas</div></div>'
+        f'<div style="grid-column:span 2;background:#0F172A;border:1px solid #1E293B;border-left:4px solid #FACC15;border-radius:8px;padding:12px;">'
+        f'<div style="color:#FACC15;font-size:11px;font-weight:800;text-transform:uppercase;">Custo de Oportunidade em {anos_proj} Anos</div>'
+        f'<div style="color:#FAFAFA;font-size:20px;font-weight:800;margin-top:2px;">+ {brl(diferenca_patrimonial)} a mais na Carteira Otimizada</div>'
+        f'<div style="color:#CBD5E1;font-size:12px;margin-top:2px;">Comparando a carteira atual ({retorno_liq_ponderado:.2f}% a.a.) com uma alocação eficiente ({retorno_otimizado_aa:.2f}% a.a.).</div></div></div>',
+        unsafe_allow_html=True,
+    )
 
     df_diag = pd.DataFrame([
         {
@@ -3743,13 +3739,12 @@ def renderizar_raiox_cliente():
 
 
 def aba_apresentacao_cliente(resultados):
-    """Área limpa e visual para compartilhar a tela na reunião com o cliente."""
-    st.markdown("""
-    <div style="background:#0F172A;border:1px solid #1E293B;border-left:4px solid #00E676;border-radius:10px;padding:14px 16px;margin-bottom:14px;">
-        <div style="color:#00E676;font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">Modo Apresentação · Atendimento ao Cliente</div>
-        <div style="color:#FAFAFA;font-size:17px;font-weight:700;margin-top:2px;">Planejamento Patrimonial & Simulações</div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        '<div style="background:#0F172A;border:1px solid #1E293B;border-left:4px solid #00E676;border-radius:10px;padding:14px 16px;margin-bottom:14px;">'
+        '<div style="color:#00E676;font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">Modo Apresentação · Atendimento ao Cliente</div>'
+        '<div style="color:#FAFAFA;font-size:17px;font-weight:700;margin-top:2px;">Planejamento Patrimonial & Simulações</div></div>',
+        unsafe_allow_html=True,
+    )
 
     historico = st.session_state.get("historico_gestora", [])
     if historico:
@@ -3762,7 +3757,7 @@ def aba_apresentacao_cliente(resultados):
             f"Perfil: **{cliente_atual['perfil']}**"
         )
     else:
-        st.info("Dica: Você pode preencher o briefing do cliente na aba **Gestora** (no Terminal do Gestor) para carregar os dados dele automaticamente aqui.")
+        st.info("Dica: Preencha o briefing do cliente na aba **Gestora** (no Terminal do Gestor) para carregar os dados dele automaticamente aqui.")
 
     abas_cliente = st.tabs([
         "1. Raio-X & Custos",
@@ -3790,16 +3785,25 @@ def aba_apresentacao_cliente(resultados):
             b = historico[idx]["briefing"]
             renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
 
-            st.markdown(f"""
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 14px;">
-                <div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">
-                    <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Perfil Definido</div>
-                    <div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{html.escape(b['perfil'])}</div>
-                </div>
-                <div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:12px;">
-                    <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Anual Estimada</div>
-                    <div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual)}</div>
-                </div>
+            st.markdown(
+                f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 14px;">'
+                f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">'
+                f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Perfil Definido</div>'
+                f'<div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{html.escape(b["perfil"])}</div></div>'
+                f'<div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:12px;">'
+                f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Anual Estimada</div>'
+                f'<div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual)}</div></div>'
+                f'<div style="background:#0F172A;border:1px solid #1E293B;border-left:3px solid #00E676;border-radius:8px;padding:12px;">'
+                f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Mensal Estimada</div>'
+   
+                f'<div style="color:#00E676;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual / 12)}</div></div></div>',
+                unsafe_allow_html=True,
+            )
+
+            st.markdown(f'<div class="caixa-parecer"><h3>Estratégia de Alocação</h3>\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="caixa-parecer"><h3>Resumo Executivo da Diretoria</h3>\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+        else:
+            st.warning("Nenhum dossiê gerado ainda. Vá até o **Terminal do Gestor > Gestora** e clique em **Convocar Comitê dos 6 Departamentos**.")
 
 def main():
     if "tickers" not in st.session_state:
@@ -3809,54 +3813,26 @@ def main():
 
     cabecalho()
 
-    # CSS para deixar os dois botões perfeitamente alinhados na mesma linha e sem emojis
-    st.markdown("""
-    <style>
-    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]),
-    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) {
-        display: flex !important;
-        flex-direction: row !important;
-        align-items: stretch !important;
-        gap: 8px !important;
-        margin-top: 4px !important;
-        margin-bottom: 12px !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) > div,
-    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) > div {
-        flex: 1 1 0 !important;
-        min-width: 0 !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button,
-    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button {
-        width: 100% !important;
-        height: 40px !important;
-        border-radius: 7px !important;
-        padding: 0 10px !important;
-        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace !important;
-        font-size: 12px !important;
-        font-weight: 800 !important;
-        letter-spacing: 0.06em !important;
-        margin: 0 !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button[kind="primary"],
-    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button[kind="primary"] {
-        background: #063729 !important;
-        color: #00E676 !important;
-        border: 1px solid #00E676 !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button[kind="secondary"],
-    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button[kind="secondary"] {
-        background: #111827 !important;
-        color: #94A3B8 !important;
-        border: 1px solid #1E293B !important;
-    }
-    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button[kind="secondary"]:hover,
-    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button[kind="secondary"]:hover {
-        border-color: #334155 !important;
-        color: #F8FAFC !important;
-    }
-    </style>
-    """, unsafe_allow_html=True)
+    css_nav = (
+        "<style>"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='primary']),"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='secondary']){"
+        "display:flex!important;flex-direction:row!important;align-items:stretch!important;gap:8px!important;margin:4px 0 12px!important;}"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='primary'])>div,"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='secondary'])>div{flex:1 1 0!important;min-width:0!important;}"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='primary']) button,"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='secondary']) button{"
+        "width:100%!important;height:40px!important;border-radius:7px!important;padding:0 10px!important;"
+        "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace!important;font-size:12px!important;font-weight:800!important;letter-spacing:0.06em!important;margin:0!important;}"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='primary']) button[kind='primary'],"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='secondary']) button[kind='primary']{"
+        "background:#063729!important;color:#00E676!important;border:1px solid #00E676!important;}"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='primary']) button[kind='secondary'],"
+        "div[data-testid='stHorizontalBlock']:has(button[kind='secondary']) button[kind='secondary']{"
+        "background:#111827!important;color:#94A3B8!important;border:1px solid #1E293B!important;}"
+        "</style>"
+    )
+    st.markdown(css_nav, unsafe_allow_html=True)
 
     col_nav1, col_nav2 = st.columns(2)
     with col_nav1:
@@ -3917,10 +3893,8 @@ def main():
         resultados = carregar_acoes(st.session_state.tickers)
         aba_apresentacao_cliente(resultados)
 
+
 main()
-
-    
-
 
                    
      
