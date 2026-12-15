@@ -3431,6 +3431,24 @@ def aba_gestora(resultados):
 
     if "historico_gestora" not in st.session_state:
         st.session_state["historico_gestora"] = []
+    with st.expander("📂 Carregar Cliente Salvo (.json)", expanded=False):
+        arq_json = st.file_uploader("Selecione o arquivo .json", type=["json"], key="up_cli_json")
+        if st.button("Restaurar Ficha", disabled=arq_json is None, use_container_width=True):
+            try:
+                dados_cli = json.loads(arq_json.read().decode("utf-8"))
+                if "briefing" in dados_cli and "pareceres" in dados_cli:
+                    st.session_state["historico_gestora"].append({
+                        "briefing": dados_cli["briefing"],
+                        "pareceres": dados_cli["pareceres"],
+                        "despacho": dados_cli.get("despacho", ""),
+                    })
+                    st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
+                    st.rerun()
+                else:
+                    st.error("Arquivo inválido.")
+            except Exception as erro:
+                st.error(f"Erro: {erro}")
+
 
     with st.form("form_briefing_cliente"):
         c1, c2 = st.columns(2)
@@ -3597,7 +3615,16 @@ def aba_gestora(resultados):
             mime="text/html",
             use_container_width=True,
         )
-
+        dados_backup = json.dumps(historico[idx_atual], ensure_ascii=False, indent=2)
+        nome_json = f"ficha_{b['nome'].lower().replace(' ', '_').replace('#', '')}.json"
+        st.download_button(
+            "Salvar Ficha Editável (.json)",
+            data=dados_backup.encode("utf-8"),
+            file_name=nome_json,
+            mime="application/json",
+            use_container_width=True,
+        )
+ĺ
 
 def main():
     barra_lateral()
