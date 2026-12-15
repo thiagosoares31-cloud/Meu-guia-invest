@@ -3700,7 +3700,7 @@ def aba_apresentacao_cliente(resultados):
             st.warning("Nenhum dossiê gerado ainda. Vá até o **Terminal do Gestor > Gestora** e clique em **Convocar Comitê dos 6 Departamentos**.")
 
 
-def main():
+ def main():
     if "tickers" not in st.session_state:
         st.session_state.tickers = TICKERS_PADRAO.copy()
     if "modo_app" not in st.session_state:
@@ -3708,38 +3708,49 @@ def main():
 
     cabecalho()
 
-    # CSS para transformar os dois botões em abas modernas no estilo do terminal
+    # CSS para deixar os dois botões perfeitamente alinhados na mesma linha e sem emojis
     st.markdown("""
     <style>
-    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) {
+    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]),
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: stretch !important;
         gap: 8px !important;
-        margin-bottom: 10px !important;
+        margin-top: 4px !important;
+        margin-bottom: 12px !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) > div {
+    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) > div,
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) > div {
         flex: 1 1 0 !important;
         min-width: 0 !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button {
+    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button,
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button {
         width: 100% !important;
-        border-radius: 8px !important;
-        padding: 9px 12px !important;
-        font-size: 13px !important;
+        height: 40px !important;
+        border-radius: 7px !important;
+        padding: 0 10px !important;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace !important;
+        font-size: 12px !important;
         font-weight: 800 !important;
-        letter-spacing: 0.03em !important;
-        transition: all 0.2s ease !important;
+        letter-spacing: 0.06em !important;
+        margin: 0 !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button[kind="primary"] {
+    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button[kind="primary"],
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button[kind="primary"] {
         background: #063729 !important;
         color: #00E676 !important;
         border: 1px solid #00E676 !important;
-        box-shadow: 0 0 12px rgba(0, 230, 118, 0.18) !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button[kind="secondary"] {
-        background: #0F172A !important;
+    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button[kind="secondary"],
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button[kind="secondary"] {
+        background: #111827 !important;
         color: #94A3B8 !important;
         border: 1px solid #1E293B !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button[kind="secondary"]:hover {
+    div[data-testid="stHorizontalBlock"]:has(button[kind="primary"]) button[kind="secondary"]:hover,
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) button[kind="secondary"]:hover {
         border-color: #334155 !important;
         color: #F8FAFC !important;
     }
@@ -3748,9 +3759,8 @@ def main():
 
     col_nav1, col_nav2 = st.columns(2)
     with col_nav1:
-        st.markdown('<span class="btn-nav-marker" style="display:none"></span>', unsafe_allow_html=True)
         if st.button(
-            "📊 TERMINAL DO GESTOR",
+            "TERMINAL DO GESTOR",
             type="primary" if st.session_state.modo_app == "gestor" else "secondary",
             use_container_width=True,
             key="nav_btn_gestor"
@@ -3760,7 +3770,7 @@ def main():
 
     with col_nav2:
         if st.button(
-            "🤝 ÁREA DO CLIENTE",
+            "ÁREA DO CLIENTE",
             type="primary" if st.session_state.modo_app == "cliente" else "secondary",
             use_container_width=True,
             key="nav_btn_cliente"
@@ -3807,6 +3817,8 @@ def main():
         aba_apresentacao_cliente(resultados)
 
 main()
+
+    
 
 
                    
