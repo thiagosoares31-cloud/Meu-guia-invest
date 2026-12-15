@@ -3628,7 +3628,7 @@ def aba_gestora(resultados):
 
 def renderizar_raiox_cliente():
     titulo_secao("1. Diagnóstico da Carteira Atual & Plano de Transição")
-    st.caption("Avalia o que o cliente já possui, preserva os bons ativos (evitando IR e giro desnecessário) e migra apenas o que está ineficiente.")
+    st.caption("Avalia o que o cliente já possui, preserva os bons ativos (evitando IR) e migra apenas o que está ineficiente.")
 
     if "carteira_diagnostico_cliente" not in st.session_state:
         st.session_state.carteira_diagnostico_cliente = [
@@ -3668,7 +3668,6 @@ def renderizar_raiox_cliente():
     taxas_bcb = buscar_taxas_bcb()
     selic_ref = float(taxas_bcb.get("selic", 13.75))
 
-    # Classifica cada ativo atual: MANTER (eficiente, evita IR) vs MIGRAR (ineficiente/caro)
     diagnostico_itens = []
     valor_mantido = 0.0
     valor_migrar = 0.0
@@ -3681,11 +3680,11 @@ def renderizar_raiox_cliente():
             valor_mantido += i["valor"]
         elif i["taxa_adm"] <= 1.0 and ret_liq >= (selic_ref * 0.75):
             acao = "AVALIAR VENCIMENTO"
-            motivo = "Razoável; aguardar vencimento sem pagar IR."
+            motivo = "Razoável; aguardar vencimento sem IR."
             valor_mantido += i["valor"]
         else:
             acao = "MIGRAR AGORA"
-            motivo = "Taxa alta ou retorno muito abaixo da Selic."
+            motivo = "Taxa alta ou retorno abaixo da Selic."
             valor_migrar += i["valor"]
 
         diagnostico_itens.append({
@@ -3701,7 +3700,6 @@ def renderizar_raiox_cliente():
     retorno_liq_ponderado = sum(i["valor"] * (i["retorno_aa"] - i["taxa_adm"]) for i in itens) / patrimonio_atual
     custo_anual_taxas = sum(i["valor"] * (i["taxa_adm"] / 100.0) for i in itens)
 
-    # Verifica se existe dossiê gerado pela Mesa (6 Departamentos)
     historico = st.session_state.get("historico_gestora", [])
     usando_mesa = False
     alocacao_modelo = []
@@ -3767,7 +3765,6 @@ def renderizar_raiox_cliente():
     soma_pesos = sum(a["pct"] for a in alocacao_modelo) or 100.0
     retorno_mesa_aa = sum((a["pct"] / soma_pesos) * a["ret_est"] for a in alocacao_modelo)
 
-    # Retorno híbrido realista: combina o que foi mantido + o capital migrado para a proposta da mesa
     retorno_mantido_aa = (
         sum(i["valor"] * (i["retorno_aa"] - i["taxa_adm"]) for i in itens if (i["taxa_adm"] <= 1.0 and (i["retorno_aa"] - i["taxa_adm"]) >= (selic_ref * 0.75))) / valor_mantido
         if valor_mantido > 0 else 0.0
@@ -3781,21 +3778,46 @@ def renderizar_raiox_cliente():
     futuro_adaptado = patrimonio_atual * ((1 + retorno_hibrido_aa / 100.0) ** anos_proj)
     diferenca_patrimonial = futuro_adaptado - futuro_atual
 
-    # Cartões de Transição Inteligente (Sem giro desnecessário)
-    st.markdown(
-        f'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;">'
-        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #00E676;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Patrimônio Preservado (Manter)</div>'
-        f'<div style="color:#00E676;font-size:19px;font-weight:800;margin-top:2px;">{brl(valor_mantido)}</div>'
-        f'<div style="color:#94A3B8;font-size:11px;margin-top:2px;">Bons ativos mantidos sem pagar IR à toa</div></div>'
-        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #FACC15;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Capital a Realocar (Migrar)</div>'
-        f'<div style="color:#FACC15;font-size:19px;font-weight:800;margin-top:2px;">{brl(valor_migrar)}</div>'
-        f'<div style="color:#94A3B8;font-size:11px;margin-top:2px;">Apenas o que está em fundos caros/baixa eficiência</div></div>'
-        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #EF4444;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Se Não Fizer Nada ({anos_proj} Anos)</div>'
-        f'<div style="color:#FAFAFA;font-size:18px;font-weight:800;margin-top:2px;">{brl(futuro_atual)}</div>'
-9
+    m1, m2 = st.columns(2)
+    m1.metric("Patrimônio Preservado (Manter)", brl(valor_mantido), "Sem girar / sem pagar IR")
+    m2.metric("Capital a Realocar (Migrar)", brl(valor_migrar), f"Perde {brl(custo_anual_taxas)}/ano hoje")
+
+    m3, m4 = st.columns(2)
+    m3.metric(f"Se Não Fizer Nada ({anos_proj} Anos)", brl(futuro_atual), f"{retorno_liq_ponderado:.2f}% a.a.", delta_color="off")
+    m4.metric(f"Carteira Adaptada ({anos_proj} Anos)", brl(futuro_adaptado), f"+ {brl(diferenca_patrimonial)} a mais")
+
+    st.markdown("**1A. Auditoria dos Ativos Atuais (O que Manter vs. O que Migrar)**")
+    df_diag = pd.DataFrame(diagnostico_itens)
+    tabela_html(df_diag, formatos={
+        "Saldo": brl,
+        "Retorno Líq.": lambda v: num_br(v, 2, "%"),
+    })
+
+    st.markdown(f"**1B. Onde Aplicar Apenas os {brl(valor_migrar)} Realocados — {titulo_proposta}**")
+    if valor_migrar <= 0:
+        st.success("Toda a carteira atual do cliente já está eficiente! Basta direcionar os próximos aportes mensais para os ativos recomendados pela Mesa.")
+    else:
+        if usando_mesa:
+            st.success("Alocação carregada do Comitê dos 6 Departamentos, aplicada exclusivamente sobre o capital realocado.")
+            p_mesa = historico[min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)]["pareceres"]
+            if p_mesa.get("alocacao"):
+                st.markdown(f'<div class="caixa-parecer">{p_mesa.get("alocacao")}</div>', unsafe_allow_html=True)
+
+        df_otim = pd.DataFrame([
+            {
+                "Destino do Capital Migrado": a["ativo"],
+                "Peso": a["pct"],
+                "Valor a Aplicar": valor_migrar * (a["pct"] / soma_pesos),
+                "Retorno Est. a.a.": a["ret_est"],
+            }
+            for a in alocacao_modelo
+        ])
+        tabela_html(df_otim, formatos={
+
+
+      
+
+     
              
 
      
