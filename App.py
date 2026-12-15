@@ -3812,7 +3812,7 @@ def renderizar_raiox_cliente():
             }
             for a in alocacao_modelo
             ])
-            tabela_html(df_otim, formatos={
+        tabela_html(df_otim, formatos={
             "Peso": lambda v: num_br(v, 0, "%"),
             "Valor a Aplicar": brl,
             "Retorno Est. a.a.": lambda v: num_br(v, 2, "%"),
