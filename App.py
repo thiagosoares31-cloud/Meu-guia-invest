@@ -3435,8 +3435,7 @@ def aba_gestora(resultados):
     with st.form("form_briefing_cliente"):
         c1, c2 = st.columns(2)
         with c1:
-
-		    proximo_num = len(st.session_state["historico_gestora"]) + 1
+            proximo_num = len(st.session_state["historico_gestora"]) + 1
             nome_cliente = st.text_input("Nome ou Código do Cliente", value=f"Cliente #{proximo_num:02d}")
             sub_c1, sub_c2 = st.columns(2)
             with sub_c1:
