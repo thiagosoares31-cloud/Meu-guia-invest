@@ -3860,6 +3860,158 @@ def renderizar_raiox_cliente():
 
      
      
+def renderizar_simulador_cliente(patrimonio_inicial, aporte_inicial):
+    titulo_secao("2. Simulador de Independência Financeira & Estresse")
+    st.caption("Ajuste os controles em tempo real durante a reunião para projetar patrimônio e renda passiva.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        cap_sim = st.number_input("Patrimônio Inicial (R$)", min_value=0.0, value=float(patrimonio_inicial), step=5000.0, key="sim_cli_cap")
+        renda_alvo = st.number_input("Renda Passiva Alvo (R$/mês)", min_value=500.0, value=8000.0, step=500.0, key="sim_cli_renda")
+    with c2:
+        aporte_sim = st.number_input("Aporte Mensal (R$)", min_value=0.0, value=float(aporte_inicial), step=250.0, key="sim_cli_aporte")
+        anos_sim = st.slider("Prazo (Anos)", min_value=3, max_value=35, value=15, step=1, key="sim_cli_anos")
+
+    cenario = st.radio(
+        "Cenário Econômico:",
+        ["Base (Equilibrado)", "Juros em Queda (Selic 9,5%)", "Estresse (Conservador)"],
+        horizontal=True,
+        key="sim_cli_cenario"
+    )
+
+    taxas_bcb = buscar_taxas_bcb()
+    selic_ref = float(taxas_bcb.get("selic", 13.75))
+
+    if "Juros em Queda" in cenario:
+        taxa_anual = max(8.5, selic_ref - 3.5)
+        yield_renda = 0.65
+    elif "Estresse" in cenario:
+        taxa_anual = max(7.5, selic_ref - 4.5)
+        yield_renda = 0.60
+    else:
+        taxa_anual = selic_ref + 0.5
+        yield_renda = 0.80
+
+    taxa_mensal = ((1 + taxa_anual / 100.0) ** (1 / 12.0)) - 1
+    saldo = cap_sim
+    historico_anos = [0]
+    historico_renda = [cap_sim * (yield_renda / 100.0)]
+
+    for m in range(1, anos_sim * 12 + 1):
+        saldo = saldo * (1 + taxa_mensal) + aporte_sim
+        if m % 12 == 0:
+            historico_anos.append(m // 12)
+            historico_renda.append(saldo * (yield_renda / 100.0))
+
+    renda_final_mensal = saldo * (yield_renda / 100.0)
+    patrimonio_meta = renda_alvo / (yield_renda / 100.0)
+    pct_meta = min(100.0, (renda_final_mensal / renda_alvo * 100.0)) if renda_alvo > 0 else 100.0
+    diferenca_meta = saldo - patrimonio_meta
+    cor_status = "#00E676" if diferenca_meta >= 0 else "#FACC15"
+    txt_status = f"+{brl(diferenca_meta)}" if diferenca_meta >= 0 else f"Falta {brl(abs(diferenca_meta))}"
+
+    st.markdown(
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;">'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Patrimônio ({anos_sim}a)</div>'
+        f'<div style="color:#FAFAFA;font-size:16px;font-weight:800;">{brl(saldo)}</div>'
+        f'<div style="color:#94A3B8;font-size:10px;">{taxa_anual:.2f}% a.a.</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Renda Passiva</div>'
+        f'<div style="color:#00E676;font-size:16px;font-weight:800;">{brl(renda_final_mensal)}/mês</div>'
+        f'<div style="color:#94A3B8;font-size:10px;">{pct_meta:.0f}% da meta</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Capital p/ Meta</div>'
+        f'<div style="color:#FAFAFA;font-size:16px;font-weight:800;">{brl(patrimonio_meta)}</div>'
+        f'<div style="color:#94A3B8;font-size:10px;">Yield {yield_renda:.2f}% a.m.</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid {cor_status};border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Saldo vs. Meta</div>'
+        f'<div style="color:{cor_status};font-size:16px;font-weight:800;">{txt_status}</div>'
+        f'<div style="color:#94A3B8;font-size:10px;">Alvo: {brl(renda_alvo)}/mês</div></div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+    fig_sim = go.Figure()
+    fig_sim.add_trace(go.Scatter(
+        x=historico_anos, y=historico_renda, name="Renda Mensal (R$)",
+        mode="lines+markers", line=dict(color="#00E676", width=3)
+    ))
+    fig_sim.add_hline(
+        y=renda_alvo, line_dash="dash", line_color="#FACC15",
+        annotation_text=f"Meta: {brl(renda_alvo)}/mês", annotation_position="top left"
+    )
+    fig_sim.update_layout(
+        template="plotly_dark", paper_bgcolor="#09090B", plot_bgcolor="#09090B",
+        title="Evolução da Renda Passiva vs. Meta",
+        xaxis_title="Anos", yaxis_title="Renda Mensal (R$)",
+        hovermode="x unified", height=350
+    )
+    fig_sim.update_xaxes(gridcolor="#1E293B")
+    fig_sim.update_yaxes(gridcolor="#1E293B")
+    st.plotly_chart(fig_sim, width="stretch", theme=None)
+
+def renderizar_objetivos_cliente(patrimonio_disponivel):
+    titulo_secao("3. Planejamento por Objetivos de Vida")
+    st.caption("Divida o patrimônio em metas concretas por prazo para evitar resgates emocionais.")
+
+    if "objetivos_cliente" not in st.session_state:
+        st.session_state.objetivos_cliente = [
+            {"meta": "Reserva de Tranquilidade", "alvo": 40000.0, "prazo_anos": 1},
+            {"meta": "Troca de Imóvel / Projeto", "alvo": 150000.0, "prazo_anos": 5},
+            {"meta": "Independência Financeira", "alvo": 600000.0, "prazo_anos": 15},
+        ]
+
+    with st.expander("Adicionar Novo Objetivo", expanded=False):
+        with st.form("form_obj_cliente", clear_on_submit=True):
+            c1, c2 = st.columns([2, 1])
+            nome_m = c1.text_input("Nome do Objetivo", placeholder="Ex: Faculdade, Viagem, Casa...")
+            prazo_m = c2.number_input("Prazo (Anos)", min_value=1, max_value=40, value=5, step=1)
+            val_m = st.number_input("Valor Alvo (R$)", min_value=1000.0, value=50000.0, step=5000.0)
+            if st.form_submit_button("Salvar Objetivo", use_container_width=True) and nome_m.strip():
+                st.session_state.objetivos_cliente.append({
+                    "meta": nome_m.strip(),
+                    "alvo": float(val_m),
+                    "prazo_anos": int(prazo_m),
+                })
+                st.rerun()
+
+        if st.button("Limpar Objetivos", key="btn_limpar_obj"):
+            st.session_state.objetivos_cliente = []
+            st.rerun()
+
+    objs = st.session_state.objetivos_cliente
+    if not objs:
+        st.info("Cadastre um objetivo acima para montar a linha do tempo patrimonial.")
+        return
+
+    objs_ordenados = sorted(objs, key=lambda x: x["prazo_anos"])
+    saldo_restante = float(patrimonio_disponivel)
+    linhas_obj = []
+
+    for o in objs_ordenados:
+        alocado = min(saldo_restante, o["alvo"])
+        saldo_restante = max(0.0, saldo_restante - alocado)
+        pct_coberto = (alocado / o["alvo"] * 100.0) if o["alvo"] > 0 else 100.0
+        falta = max(0.0, o["alvo"] - alocado)
+        aporte_necessario = falta / max(1, o["prazo_anos"] * 12)
+
+        linhas_obj.append({
+            "Objetivo": o["meta"],
+            "Prazo": f"{o['prazo_anos']}a",
+            "Meta": o["alvo"],
+            "Garantido": alocado,
+            "Cobertura": pct_coberto,
+            "Aporte/Mês": aporte_necessario,
+        })
+
+    df_obj = pd.DataFrame(linhas_obj)
+    tabela_html(df_obj, formatos={
+        "Meta": brl,
+        "Garantido": brl,
+        "Cobertura": lambda v: num_br(v, 0, "%"),
+        "Aporte/Mês": brl,
+    })
 
  
 def aba_apresentacao_cliente(resultados):
@@ -3894,12 +4046,16 @@ def aba_apresentacao_cliente(resultados):
         renderizar_raiox_cliente()
 
     with abas_cliente[1]:
-        titulo_secao("Laboratório de Independência Financeira")
-        aba_simulador_renda_passiva()
+        itens_diag = st.session_state.get("carteira_diagnostico_cliente", [])
+        pat_base = sum(i["valor"] for i in itens_diag) if itens_diag else 100000.0
+        ap_base = cliente_atual.get("aporte_mensal", 2000.0) if historico else 2000.0
+        renderizar_simulador_cliente(pat_base, ap_base)
 
     with abas_cliente[2]:
-        titulo_secao("Planejamento por Objetivos de Vida")
-        st.info("Etapa 3: Aqui entrará a linha do tempo patrimonial (Imóvel, Aposentadoria, Reserva).")
+        itens_diag = st.session_state.get("carteira_diagnostico_cliente", [])
+        pat_base = sum(i["valor"] for i in itens_diag) if itens_diag else 100000.0
+        renderizar_objetivos_cliente(pat_base)
+
 
     with abas_cliente[3]:
         titulo_secao("Parecer Executivo do Comitê")
