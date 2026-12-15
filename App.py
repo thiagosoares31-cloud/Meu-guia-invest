@@ -3873,7 +3873,7 @@ def renderizar_simulador_cliente(patrimonio_inicial, aporte_inicial):
         anos_sim = st.slider("Prazo (Anos)", min_value=3, max_value=35, value=15, step=1, key="sim_cli_anos")
     st.caption(f"Resumo dos parâmetros: Capital inicial **{brl(cap_sim)}** · Aporte **{brl(aporte_sim)}/mês** · Meta **{brl(renda_alvo)}/mês**")
 
-cenario = st.radio(
+    cenario = st.radio(
         "Cenário Econômico:",
         ["Base (Equilibrado)", "Juros em Queda (Selic 9,5%)", "Estresse (Conservador)"],
         horizontal=True,
