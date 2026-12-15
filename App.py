@@ -3977,18 +3977,21 @@ def renderizar_objetivos_cliente(patrimonio_disponivel):
                 })
                 st.rerun()
 
-    if st.session_state.objetivos_cliente:
-            nomes_objs = [f"{i+1}. {o['meta']} ({brl(o['alvo'])})" for i, o in enumerate(st.session_state.objetivos_cliente)]
-            c_del1, c_del2 = st.columns([3, 1])
-            obj_escolhido = c_del1.selectbox("Remover objetivo:", nomes_objs, key="sel_remover_obj", label_visibility="collapsed")
-            if c_del2.button("Excluir", key="btn_excluir_um_obj", use_container_width=True):
-                idx_del = nomes_objs.index(obj_escolhido)
-                st.session_state.objetivos_cliente.pop(idx_del)
-                st.rerun()
+        if st.session_state.objetivos_cliente:
+            st.caption("Remover objetivo específico (1 clique):")
+            for idx_o, obj_item in enumerate(st.session_state.objetivos_cliente):
+                if st.button(
+                    f"Remover: {obj_item['meta']} ({brl(obj_item['alvo'])})",
+                    key=f"del_obj_direto_{idx_o}",
+                    use_container_width=True
+                ):
+                    st.session_state.objetivos_cliente.pop(idx_o)
+                    st.rerun()
 
-    if st.button("Limpar Todos", key="btn_limpar_obj"):
+        if st.button("Limpar Todos", key="btn_limpar_obj"):
             st.session_state.objetivos_cliente = []
             st.rerun()
+
 
 
     objs = st.session_state.objetivos_cliente
