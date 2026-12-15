@@ -3871,7 +3871,7 @@ def renderizar_simulador_cliente(patrimonio_inicial, aporte_inicial):
     with c2:
         aporte_sim = st.number_input("Aporte Mensal (R$)", min_value=0.0, value=float(aporte_inicial), step=250.0, key="sim_cli_aporte")
         anos_sim = st.slider("Prazo (Anos)", min_value=3, max_value=35, value=15, step=1, key="sim_cli_anos")
-st.caption(f"Resumo dos parâmetros: Capital inicial **{brl(cap_sim)}** · Aporte **{brl(aporte_sim)}/mês** · Meta **{brl(renda_alvo)}/mês**")
+    st.caption(f"Resumo dos parâmetros: Capital inicial **{brl(cap_sim)}** · Aporte **{brl(aporte_sim)}/mês** · Meta **{brl(renda_alvo)}/mês**")
 
 cenario = st.radio(
         "Cenário Econômico:",
