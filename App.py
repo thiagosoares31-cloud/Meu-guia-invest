@@ -3436,47 +3436,212 @@ def aba_gestora(resultados):
         c1, c2 = st.columns(2)
         with c1:
 
-         
-  
+		            proximo_num = len(st.session_state["historico_gestora"]) + 1
+            nome_cliente = st.text_input("Nome ou Código do Cliente", value=f"Cliente #{proximo_num:02d}")
+            sub_c1, sub_c2 = st.columns(2)
+            with sub_c1:
+                capital = st.number_input(
+                    "Capital Inicial (R$)",
+                    min_value=0.0,
+                    value=0.0,
+                    step=1000.0,
+                    help="Deixe R$ 0,00 se o cliente estiver começando agora sem reserva."
+                )
+            with sub_c2:
+                aporte_mensal = st.number_input(
+                    "Aporte Mensal (R$)",
+                    min_value=0.0,
+                    value=1000.0,
+                    step=100.0,
+                    help="Quanto o cliente pretende investir por mês."
+                )
+            prazo = st.selectbox(
+                "Horizonte de Tempo",
+                ["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 5 anos)", "Longo Prazo (acima de 5 anos)"]
+            )
+        with c2:
+            perfil = st.selectbox(
+                "Perfil de Risco",
+                ["Conservador", "Moderado", "Arrojado"]
+            )
+            objetivo = st.selectbox(
+                "Objetivo Principal",
+                ["Renda Passiva (Dividendos/Juros)", "Crescimento de Patrimônio", "Proteção Cambial e Reserva", "Operações / Curto Prazo"]
+            )
+            incluir_global = st.checkbox("Habilitar Mesa Global (Câmbio/Forex & Cripto)", value=True)
 
-		 
+        observacoes = st.text_area(
+            "Restrições ou Preferências do Cliente",
+            placeholder="Ex: Está começando do zero, não quer cripto, prefere ações de dividendos..."
+        )
+        acionar = st.form_submit_button("Convocar Comitê dos 6 Departamentos", use_container_width=True)
+
+    if acionar:
+        if capital == 0 and aporte_mensal == 0:
+            st.warning("Informe pelo menos um valor de Capital Inicial ou de Aporte Mensal para convocar o comitê.")
+        else:
+            briefing = {
+                "nome": nome_cliente,
+                "capital": capital,
+                "aporte_mensal": aporte_mensal,
+                "prazo": prazo,
+                "perfil": perfil,
+                "objetivo": objetivo,
+                "global": incluir_global,
+                "obs": observacoes,
+            }
+            with st.spinner("Reunindo os 6 departamentos (Planejamento, Renda Fixa, B3, Global/Forex/Cripto, Risco e Diretoria)..."):
+                try:
+                    pareceres = _gerar_dossie_gestora(briefing, resultados)
+                    st.session_state["historico_gestora"].append({"briefing": briefing, "pareceres": pareceres, "despacho": ""})
+                    st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
+                except Exception as erro:
+                    st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
+
+    historico = st.session_state.get("historico_gestora", [])
+    if historico:
+        st.divider()
+        idx_atual = 0
+        if len(historico) > 1:
+            opcoes_hist = [
+                f"{i + 1}. {item['briefing']['nome']} (Inic: {brl(item['briefing']['capital'])} | Mês: {brl(item['briefing'].get('aporte_mensal', 0.0))} · {item['briefing']['perfil']})"
+                for i, item in enumerate(historico)
+            ]
+            idx_padrao = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
+            escolhido_hist = st.selectbox("Histórico de Clientes Atendidos na Sessão", opcoes_hist, index=idx_padrao)
+            idx_atual = opcoes_hist.index(escolhido_hist)
+
+        b = historico[idx_atual]["briefing"]
+        p = historico[idx_atual]["pareceres"]
+        despacho_salvo = historico[idx_atual].get("despacho", "")
+        renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
+        aporte_m_salvo = float(b.get("aporte_mensal", 0.0))
+
+        cartao_css = "background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px 12px;"
+        st.markdown(
+            f"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 14px;'>"
+            f"<div style='{cartao_css}border-top:2px solid #00E676;'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Cliente · Perfil</div>"
+            f"<div style='color:#FAFAFA;font-size:14px;font-weight:700;margin-top:2px;'>{html.escape(b['nome'])}</div>"
+            f"<div style='color:#00E676;font-size:11px;'>{html.escape(b['perfil'])}</div></div>"
+            f"<div style='{cartao_css}'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Capital Inicial / Mensal</div>"
+            f"<div style='color:#FAFAFA;font-size:15px;font-weight:800;margin-top:2px;'>{brl(b['capital'])}</div>"
+            f"<div style='color:#38BDF8;font-size:11px;font-weight:700;'>+ {brl(aporte_m_salvo)} / mês</div></div>"
+            f"<div style='{cartao_css}'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Renda Anual Est.</div>"
+            f"<div style='color:#FAFAFA;font-size:15px;font-weight:800;margin-top:4px;'>{brl(renda_anual)}</div></div>"
+            f"<div style='{cartao_css}border-left:3px solid #00E676;'>"
+            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Renda Mensal Est.</div>"
+            f"<div style='color:#00E676;font-size:15px;font-weight:800;margin-top:4px;'>{brl(renda_anual / 12)}</div></div>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+        sub_abas = st.tabs([
+            "1. Alocação",
+            "2. Renda Fixa",
+            "3. B3 (Ações/FIIs)",
+            "4. Global (Forex/Cripto)",
+            "5. Advogado do Diabo",
+            "6. Dossiê Final"
+        ])
+
+        with sub_abas[0]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[1]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_fixa", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[2]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_variavel", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[3]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("global_cripto", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[4]:
+            st.markdown(f'<div class="caixa-parecer" style="border-top-color:#FF5252;">\n\n{p.get("advogado_diabo", "")}\n\n</div>', unsafe_allow_html=True)
+        with sub_abas[5]:
+            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+
+        st.subheader("Despacho e Parecer Final do Sócio-Diretor")
+        with st.form(f"form_revisao_{idx_atual}"):
+            ordem_diretor = st.text_area(
+                "Ordem de Revisão ou Observação Final da Diretoria",
+                value=despacho_salvo,
+                placeholder="Ex: Não concordei com a exposição em cripto. Zere cripto, reduza ações para 25% e reforce Tesouro IPCA+..."
+            )
+            c_rev1, c_rev2 = st.columns(2)
+            btn_refazer = c_rev1.form_submit_button("Mandar Comitê Refazer Proposta", use_container_width=True)
+            btn_assinar = c_rev2.form_submit_button("Aprovar e Carimbar Parecer Final", use_container_width=True)
+
+        if btn_refazer:
+            if not ordem_diretor.strip():
+                st.warning("Escreva acima o que você quer que o comitê altere antes de mandar refazer.")
+            else:
+                with st.spinner("Comitê revisando a proposta conforme determinação do Sócio-Diretor..."):
+                    try:
+                        novos_pareceres = _gerar_dossie_gestora(b, resultados, ajuste_diretoria=ordem_diretor)
+                        st.session_state["historico_gestora"][idx_atual]["pareceres"] = novos_pareceres
+                        st.session_state["historico_gestora"][idx_atual]["despacho"] = ordem_diretor
+                        st.rerun()
+                    except Exception as erro:
+                        st.error(f"Erro ao revisar proposta: {erro}")
+
+        if btn_assinar:
+            st.session_state["historico_gestora"][idx_atual]["despacho"] = ordem_diretor or "Aprovado sem ressalvas pelo Sócio-Diretor."
+            st.success("Parecer final do Sócio-Diretor registrado no Dossiê!")
+            st.rerun()
+
+        html_relatorio = _montar_html_relatorio(b, p, renda_anual, despacho=st.session_state["historico_gestora"][idx_atual].get("despacho", ""))
+        nome_arquivo = f"dossie_{b['nome'].lower().replace(' ', '_').replace('#', '')}.html"
+        st.download_button(
+            "Baixar Dossiê Executivo Oficial (.html / Imprimir PDF)",
+            data=html_relatorio.encode("utf-8"),
+            file_name=nome_arquivo,
+            mime="text/html",
+            use_container_width=True,
+        )
+
+
 def main():
-	barra_lateral()
-	cabecalho()
-	resultados = carregar_acoes(st.session_state.tickers)
-	variacoes = painel_resumo(st.session_state.tickers)
-	painel_radar(resultados, variacoes)
-	abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-		"Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário", "Gestora"])
-	
-	with abas[0]:
-		aba_ranking(resultados, variacoes)
+    barra_lateral()
+    cabecalho()
+    resultados = carregar_acoes(st.session_state.tickers)
+    variacoes = painel_resumo(st.session_state.tickers)
+    painel_radar(resultados, variacoes)
+    abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
+        "Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário", "Gestora"])
+    
+    with abas[0]:
+        aba_ranking(resultados, variacoes)
 
-	with abas[1]:
-		 aba_raiox(resultados, variacoes)
+    with abas[1]:
+        aba_raiox(resultados, variacoes)
 
-	with abas[2]:
-		aba_preco_teto(resultados)
-	with abas[3]:
-		aba_batalha(resultados)
-	with abas[4]:
-		aba_daytrade(st.session_state.tickers)
-	with abas[5]:
-		aba_fiis()
-	with abas[6]:
-		aba_noticias()
-	with abas[7]:
-		aba_minha_carteira(resultados)
-	with abas[8]:
-		aba_simulador_renda_passiva()
-	with abas[9]:
-		aba_renda_fixa()
-	with abas[10]:
-		aba_calendario()
-	with abas[11]:
-		aba_gestora(resultados)
+    with abas[2]:
+        aba_preco_teto(resultados)
+    with abas[3]:
+        aba_batalha(resultados)
+    with abas[4]:
+        aba_daytrade(st.session_state.tickers)
+    with abas[5]:
+        aba_fiis()
+    with abas[6]:
+        aba_noticias()
+    with abas[7]:
+        aba_minha_carteira(resultados)
+    with abas[8]:
+        aba_simulador_renda_passiva()
+    with abas[9]:
+        aba_renda_fixa()
+    with abas[10]:
+        aba_calendario()
+
+    with abas[11]:
+        aba_gestora(resultados)
 
 main()
 
 
+
+                   
+     
+	 
  
