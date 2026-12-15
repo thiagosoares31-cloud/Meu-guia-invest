@@ -3291,6 +3291,35 @@ def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
         selic_atual = taxas.get("selic", 13.75)
         ipca_atual = taxas.get("ipca", 4.5)
 
+        capital_inicial = float(briefing.get("capital", 0.0))
+        aporte_mensal = float(briefing.get("aporte_mensal", 0.0))
+
+        if capital_inicial == 0 and aporte_mensal > 0:
+            regra_acumulacao = (
+                f"O cliente está COMEÇANDO DO ZERO (Capital Inicial R$ 0,00), com capacidade de aporte de {brl(aporte_mensal)}/mês.\n"
+                f"OBRIGATÓRIO: Estruture TODOS os departamentos em duas fases claras:\n"
+                f"- FASE 1 (Blindagem / Reserva de Emergência): Oriente direcionar 100% dos primeiros aportes mensais para liquidez diária (Tesouro Selic a {selic_atual:.2f}% ou CDB 100% CDI) até formar uma reserva mínima de segurança (sugira de 3 a 6 meses de gastos/aportes), mesmo que o perfil seja Moderado ou Arrojado.\n"
+                f"- FASE 2 (Construção Mensal): Após a reserva formada, mostre como distribuir os {brl(aporte_mensal)}/mês em % e em Reais entre as classes e os ativos reais da B3 listados abaixo. Respeite o ticket mínimo: se {brl(aporte_mensal)} for baixo para dividir em muitos ativos no mesmo mês, oriente o cliente a fazer compras alternadas (ex: mês A compra Renda Fixa/FII, mês B compra Ação)."
+            )
+            instrucao_alocacao = (
+                f"Parecer do Departamento de Planejamento & Alocação: como o cliente começa com R$ 0,00, apresente a divisão da FASE 1 (100% Reserva de Emergência) e a divisão-alvo da FASE 2 (em % e em Reais somando {brl(aporte_mensal)}/mês), explicando em quantos meses ele conclui a reserva."
+            )
+        elif capital_inicial > 0 and aporte_mensal > 0:
+            regra_acumulacao = (
+                f"O cliente possui Capital Inicial de {brl(capital_inicial)} E fará aportes recorrentes de {brl(aporte_mensal)}/mês.\n"
+                f"Avalie se o capital inicial já cobre uma reserva de emergência; em seguida, apresente tanto a alocação imediata dos {brl(capital_inicial)} quanto um plano prático de como distribuir os {brl(aporte_mensal)} todos os meses."
+            )
+            instrucao_alocacao = (
+                f"Parecer do Departamento de Planejamento & Alocação: divisão exata do capital inicial em % e em Reais somando {brl(capital_inicial)}, MAIS o plano de distribuição mensal dos {brl(aporte_mensal)}/mês."
+            )
+        else:
+            regra_acumulacao = (
+                f"O cliente fará um aporte único inicial de {brl(capital_inicial)} (sem aportes mensais previstos)."
+            )
+            instrucao_alocacao = (
+                f"Parecer do Departamento de Planejamento & Alocação: divisão exata da carteira em % e em Reais somando {brl(capital_inicial)}, explicando o porquê de cada fatia."
+            )
+
         acoes_ordenadas = sorted(
             [(t.replace(".SA", ""), r) for t, r in resultados.items() if r.get("nota") is not None],
             key=lambda x: x[1]["nota"],
@@ -3321,12 +3350,15 @@ def _gerar_dossie_gestora(briefing, resultados, ajuste_diretoria=""):
         prompt = f"""Você é o Comitê Executivo de uma Gestora de Patrimônio no Brasil.
 Um cliente acabou de enviar o seguinte briefing:
 - Cliente: {briefing['nome']}
-- Capital para Aporte: {brl(briefing['capital'])}
+- Capital Inicial Disponível: {brl(capital_inicial)}
+- Aporte Mensal Planejado: {brl(aporte_mensal)}
 - Horizonte de Tempo: {briefing['prazo']}
 - Perfil de Risco: {briefing['perfil']}
 - Objetivo Principal: {briefing['objetivo']}
 - Observações/Restrições: {briefing['obs'] or 'Nenhuma restrição adicional.'}
 - Regra Mesa Global: {regra_global}
+- Estratégia de Fluxo e Acumulação:
+{regra_acumulacao}
 {bloco_revisao}
 DADOS REAIS DO MERCADO HOJE NO NOSSO SISTEMA:
 - Meta Selic: {selic_atual:.2f}% a.a. | IPCA 12m: {ipca_atual:.2f}%
@@ -3337,14 +3369,14 @@ Sua missão é reunir os 6 departamentos da gestora e entregar um parecer técni
 OBRIGATÓRIO: Responda EXCLUSIVAMENTE em formato JSON válido, sem texto antes ou depois, com exatamente estas 7 chaves:
 {{
   "renda_anual_estimada": 0.0,
-  "alocacao": "Parecer do Departamento de Planejamento & Alocação: divisão exata da carteira em % e em Reais (R$) somando {brl(briefing['capital'])}, explicando o porquê de cada fatia.",
-  "renda_fixa": "Parecer da Mesa de Renda Fixa & Caixa: estratégia usando Selic a {selic_atual:.2f}% e IPCA a {ipca_atual:.2f}% (Tesouro Selic, IPCA+, CDBs, LCI/LCA, liquidez).",
-  "renda_variavel": "Parecer da Mesa de Renda Variável B3: seleção de 4 a 6 ações e/ou FIIs priorizando os ativos bem avaliados do nosso Ranking acima, com justificativa fundamentalista e quanto alocar em cada um.",
+  "alocacao": "{instrucao_alocacao}",
+  "renda_fixa": "Parecer da Mesa de Renda Fixa & Caixa: estratégia usando Selic a {selic_atual:.2f}% e IPCA a {ipca_atual:.2f}% (Tesouro Selic, IPCA+, CDBs, LCI/LCA, liquidez e reserva de emergência).",
+  "renda_variavel": "Parecer da Mesa de Renda Variável B3: seleção de 4 a 6 ações e/ou FIIs priorizando os ativos bem avaliados do nosso Ranking acima, com justificativa fundamentalista, preço atual e como executar as compras conforme o capital/aporte mensal.",
   "global_cripto": "Parecer da Mesa Global, Câmbio (Forex) & Cripto: visão cambial (Dólar/Forex) e sugestão controlada em Cripto/Alternativos (ou justificativa de 0% se conservador/desabilitado).",
-  "advogado_diabo": "Parecer do Comitê de Risco (Advogado do Diabo): seja duro e cético. Liste os 3 maiores riscos dessa carteira proposta, o que pode dar errado e como proteger o cliente.",
-  "diretoria": "Resumo Executivo da Diretoria: consolidação final para apresentar ao cliente, estimativa de retorno/renda passiva anual e mensal, e plano prático de execução dos aportes."
+  "advogado_diabo": "Parecer do Comitê de Risco (Advogado do Diabo): seja duro e cético. Liste os 3 maiores riscos dessa carteira proposta (incluindo risco de liquidez/reserva se estiver começando do zero), o que pode dar errado e como proteger o cliente.",
+  "diretoria": "Resumo Executivo da Diretoria: consolidação final para apresentar ao cliente, projeção de patrimônio/renda passiva e plano prático passo a passo de execução dos aportes."
 }}
-Nota: Em 'renda_anual_estimada', coloque apenas um número decimal (float em Reais) representando a renda passiva/retorno anual estimado para essa carteira."""
+Nota: Em 'renda_anual_estimada', coloque apenas um número decimal (float em Reais) representando a renda passiva/retorno anual estimado após a alocação inicial (ou após 12 meses de aportes caso o capital inicial seja R$ 0,00)."""
 
         base = "https://" + "generativelanguage." + "googleapis.com" + "/v1beta/models/"
         url = base + "gemini-3.5-flash-lite:generateContent?key=" + api_key
@@ -3359,11 +3391,11 @@ Nota: Em 'renda_anual_estimada', coloque apenas um número decimal (float em Rea
 
         texto_json = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
         return json.loads(texto_json)
- 
 
- 
+
 def _montar_html_relatorio(b, p, renda_anual, despacho=""):
     data_hoje = datetime.now(FUSO_SAO_PAULO).strftime("%d/%m/%Y às %H:%M")
+    aporte_m = float(b.get("aporte_mensal", 0.0))
     secoes = [
         ("1. Planejamento & Alocação Estratégica", p.get("alocacao", "")),
         ("2. Mesa de Renda Fixa & Caixa", p.get("renda_fixa", "")),
@@ -3387,14 +3419,15 @@ def _montar_html_relatorio(b, p, renda_anual, despacho=""):
         f"<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'><title>Dossiê {html.escape(b['nome'])}</title></head>"
         f"<body style='font-family:Arial,sans-serif;margin:32px;color:#1E293B;'>"
         f"<h1 style='color:#064E3B;border-bottom:3px solid #059669;padding-bottom:10px;'>DOSSIÊ EXECUTIVO DE ALOCAÇÃO</h1>"
-        f"<p><b>Cliente:</b> {html.escape(b['nome'])} | <b>Capital:</b> {brl(b['capital'])} | <b>Perfil:</b> {html.escape(b['perfil'])} | <b>Emissão:</b> {data_hoje}</p>"
+        f"<p><b>Cliente:</b> {html.escape(b['nome'])} | <b>Capital Inicial:</b> {brl(b['capital'])} | <b>Aporte Mensal:</b> {brl(aporte_m)} | <b>Perfil:</b> {html.escape(b['perfil'])} | <b>Emissão:</b> {data_hoje}</p>"
         f"<p><b>Renda Anual Estimada:</b> {brl(renda_anual)} | <b>Renda Mensal Estimada:</b> {brl(renda_anual / 12)}</p>"
         f"{nota_diretoria}{blocos}</body></html>"
     )
 
+
 def aba_gestora(resultados):
     titulo_secao("Gestora de Investimentos — Comitê de Clientes")
-    st.caption("Recepção de briefing: preencha os dados do cliente para acionar os 6 departamentos da sua equipe.")
+    st.caption("Recepção de briefing: preencha os dados do cliente (com patrimônio inicial ou começando do zero) para acionar os 6 departamentos.")
 
     if "historico_gestora" not in st.session_state:
         st.session_state["historico_gestora"] = []
@@ -3402,146 +3435,9 @@ def aba_gestora(resultados):
     with st.form("form_briefing_cliente"):
         c1, c2 = st.columns(2)
         with c1:
-            proximo_num = len(st.session_state["historico_gestora"]) + 1
-            nome_cliente = st.text_input("Nome ou Código do Cliente", value=f"Cliente #{proximo_num:02d}")
-            capital = st.number_input("Capital para Aporte (R$)", min_value=100.0, value=50000.0, step=1000.0)
-            prazo = st.selectbox(
-                "Horizonte de Tempo",
-                ["Curto Prazo (até 1 ano)", "Médio Prazo (1 a 5 anos)", "Longo Prazo (acima de 5 anos)"]
-            )
-        with c2:
-            perfil = st.selectbox(
-                "Perfil de Risco",
-                ["Conservador", "Moderado", "Arrojado"]
-            )
-            objetivo = st.selectbox(
-                "Objetivo Principal",
-                ["Renda Passiva (Dividendos/Juros)", "Crescimento de Patrimônio", "Proteção Cambial e Reserva", "Operações / Curto Prazo"]
-            )
-            incluir_global = st.checkbox("Habilitar Mesa Global (Câmbio/Forex & Cripto)", value=True)
 
-        observacoes = st.text_area(
-            "Restrições ou Preferências do Cliente",
-            placeholder="Ex: Não quer cripto, prefere ações de dividendos, ou quer seguir alocação estilo ARCA..."
-        )
-        acionar = st.form_submit_button("Convocar Comitê dos 6 Departamentos", use_container_width=True)
-
-    if acionar:
-        briefing = {
-            "nome": nome_cliente,
-            "capital": capital,
-            "prazo": prazo,
-            "perfil": perfil,
-            "objetivo": objetivo,
-            "global": incluir_global,
-            "obs": observacoes,
-        }
-        with st.spinner("Reunindo os 6 departamentos (Planejamento, Renda Fixa, B3, Global/Forex/Cripto, Risco e Diretoria)..."):
-            try:
-                pareceres = _gerar_dossie_gestora(briefing, resultados)
-                st.session_state["historico_gestora"].append({"briefing": briefing, "pareceres": pareceres, "despacho": ""})
-                st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
-            except Exception as erro:
-                st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
-
-    historico = st.session_state.get("historico_gestora", [])
-    if historico:
-        st.divider()
-        idx_atual = 0
-        if len(historico) > 1:
-            opcoes_hist = [
-                f"{i + 1}. {item['briefing']['nome']} ({brl(item['briefing']['capital'])} · {item['briefing']['perfil']})"
-                for i, item in enumerate(historico)
-            ]
-            idx_padrao = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
-            escolhido_hist = st.selectbox("Histórico de Clientes Atendidos na Sessão", opcoes_hist, index=idx_padrao)
-            idx_atual = opcoes_hist.index(escolhido_hist)
-
-        b = historico[idx_atual]["briefing"]
-        p = historico[idx_atual]["pareceres"]
-        despacho_salvo = historico[idx_atual].get("despacho", "")
-        renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
-
-        cartao_css = "background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px 12px;"
-        st.markdown(
-            f"<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 14px;'>"
-            f"<div style='{cartao_css}border-top:2px solid #00E676;'>"
-            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Cliente · Perfil</div>"
-            f"<div style='color:#FAFAFA;font-size:14px;font-weight:700;margin-top:2px;'>{html.escape(b['nome'])}</div>"
-            f"<div style='color:#00E676;font-size:11px;'>{html.escape(b['perfil'])}</div></div>"
-            f"<div style='{cartao_css}'>"
-            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Capital Aportado</div>"
-            f"<div style='color:#FAFAFA;font-size:15px;font-weight:800;margin-top:4px;'>{brl(b['capital'])}</div></div>"
-            f"<div style='{cartao_css}'>"
-            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Renda Anual Est.</div>"
-            f"<div style='color:#FAFAFA;font-size:15px;font-weight:800;margin-top:4px;'>{brl(renda_anual)}</div></div>"
-            f"<div style='{cartao_css}border-left:3px solid #00E676;'>"
-            f"<div style='color:#94A3B8;font-size:10px;text-transform:uppercase;'>Renda Mensal Est.</div>"
-            f"<div style='color:#00E676;font-size:15px;font-weight:800;margin-top:4px;'>{brl(renda_anual / 12)}</div></div>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-
-        sub_abas = st.tabs([
-            "1. Alocação",
-            "2. Renda Fixa",
-            "3. B3 (Ações/FIIs)",
-            "4. Global (Forex/Cripto)",
-            "5. Advogado do Diabo",
-            "6. Dossiê Final"
-        ])
-
-        with sub_abas[0]:
-            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
-        with sub_abas[1]:
-            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_fixa", "")}\n\n</div>', unsafe_allow_html=True)
-        with sub_abas[2]:
-            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("renda_variavel", "")}\n\n</div>', unsafe_allow_html=True)
-        with sub_abas[3]:
-            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("global_cripto", "")}\n\n</div>', unsafe_allow_html=True)
-        with sub_abas[4]:
-            st.markdown(f'<div class="caixa-parecer" style="border-top-color:#FF5252;">\n\n{p.get("advogado_diabo", "")}\n\n</div>', unsafe_allow_html=True)
-        with sub_abas[5]:
-            st.markdown(f'<div class="caixa-parecer">\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
-
-        st.subheader("Despacho e Parecer Final do Sócio-Diretor")
-        with st.form(f"form_revisao_{idx_atual}"):
-            ordem_diretor = st.text_area(
-                "Ordem de Revisão ou Observação Final da Diretoria",
-                value=despacho_salvo,
-                placeholder="Ex: Não concordei com a exposição em cripto. Zere cripto, reduza ações para 25% e reforce Tesouro IPCA+..."
-            )
-            c_rev1, c_rev2 = st.columns(2)
-            btn_refazer = c_rev1.form_submit_button("Mandar Comitê Refazer Proposta", use_container_width=True)
-            btn_assinar = c_rev2.form_submit_button("Aprovar e Carimbar Parecer Final", use_container_width=True)
-
-        if btn_refazer:
-            if not ordem_diretor.strip():
-                st.warning("Escreva acima o que você quer que o comitê altere antes de mandar refazer.")
-            else:
-                with st.spinner("Comitê revisando a proposta conforme determinação do Sócio-Diretor..."):
-                    try:
-                        novos_pareceres = _gerar_dossie_gestora(b, resultados, ajuste_diretoria=ordem_diretor)
-                        st.session_state["historico_gestora"][idx_atual]["pareceres"] = novos_pareceres
-                        st.session_state["historico_gestora"][idx_atual]["despacho"] = ordem_diretor
-                        st.rerun()
-                    except Exception as erro:
-                        st.error(f"Erro ao revisar proposta: {erro}")
-
-        if btn_assinar:
-            st.session_state["historico_gestora"][idx_atual]["despacho"] = ordem_diretor or "Aprovado sem ressalvas pelo Sócio-Diretor."
-            st.success("Parecer final do Sócio-Diretor registrado no Dossiê!")
-            st.rerun()
-
-        html_relatorio = _montar_html_relatorio(b, p, renda_anual, despacho=st.session_state["historico_gestora"][idx_atual].get("despacho", ""))
-        nome_arquivo = f"dossie_{b['nome'].lower().replace(' ', '_').replace('#', '')}.html"
-        st.download_button(
-            "Baixar Dossiê Executivo Oficial (.html / Imprimir PDF)",
-            data=html_relatorio.encode("utf-8"),
-            file_name=nome_arquivo,
-            mime="text/html",
-            use_container_width=True,
-        )
+         
+  
 
 		 
 def main():
