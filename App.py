@@ -3627,25 +3627,25 @@ def aba_gestora(resultados):
 
 
 def renderizar_raiox_cliente():
-    titulo_secao("1. Diagnóstico da Carteira Atual & Custos Ocultos")
-    st.caption("Compare o resultado financeiro da carteira atual do cliente com uma carteira otimizada e transparente.")
+    titulo_secao("1. Diagnóstico da Carteira Atual & Plano de Transição")
+    st.caption("Avalia o que o cliente já possui, preserva os bons ativos (evitando IR e giro desnecessário) e migra apenas o que está ineficiente.")
 
     if "carteira_diagnostico_cliente" not in st.session_state:
         st.session_state.carteira_diagnostico_cliente = [
             {"produto": "Poupança / Conta Parada", "classe": "Liquidez", "valor": 30000.0, "retorno_aa": 6.17, "taxa_adm": 0.0},
             {"produto": "Fundo DI Bancão", "classe": "Renda Fixa", "valor": 50000.0, "retorno_aa": 11.50, "taxa_adm": 2.0},
-            {"produto": "Previdência Privada Antiga", "classe": "Previdência", "valor": 40000.0, "retorno_aa": 9.80, "taxa_adm": 2.5},
+            {"produto": "Ações Itaú (ITUB4) - Já possui", "classe": "Ações / FIIs", "valor": 40000.0, "retorno_aa": 14.50, "taxa_adm": 0.0},
         ]
 
-    with st.expander("Adicionar ou Editar Ativos Atuais do Cliente", expanded=False):
+    with st.expander("Adicionar ou Editar Ativos Atuais do Cliente (Onde ele investe hoje)", expanded=False):
         with st.form("form_add_ativo_cliente", clear_on_submit=True):
             c1, c2 = st.columns([2, 1])
-            prod = c1.text_input("Nome do Investimento Atual", placeholder="Ex: CDB Banco X, Fundo Multimercado...")
+            prod = c1.text_input("Nome do Investimento Atual", placeholder="Ex: CDB 105% CDI, Ações Itaú, Fundo DI...")
             classe = c2.selectbox("Categoria", ["Liquidez", "Renda Fixa", "Multimercado", "Ações / FIIs", "Previdência"])
             c3, c4, c5 = st.columns(3)
             val = c3.number_input("Valor Atual (R$)", min_value=100.0, value=10000.0, step=1000.0)
-            ret = c4.number_input("Retorno Bruto Est. (% a.a.)", min_value=0.0, max_value=50.0, value=10.0, step=0.5)
-            tax = c5.number_input("Taxa Adm. / Carregamento (% a.a.)", min_value=0.0, max_value=10.0, value=1.5, step=0.1)
+            ret = c4.number_input("Retorno Bruto Est. (% a.a.)", min_value=0.0, max_value=50.0, value=12.0, step=0.5)
+            tax = c5.number_input("Taxa Adm. / Carregamento (% a.a.)", min_value=0.0, max_value=10.0, value=0.0, step=0.1)
             if st.form_submit_button("Adicionar ao Diagnóstico", use_container_width=True) and prod.strip():
                 st.session_state.carteira_diagnostico_cliente.append({
                     "produto": prod.strip(),
@@ -3665,125 +3665,140 @@ def renderizar_raiox_cliente():
         st.info("Adicione pelo menos um investimento acima para gerar o Raio-X.")
         return
 
+    taxas_bcb = buscar_taxas_bcb()
+    selic_ref = float(taxas_bcb.get("selic", 13.75))
+
+    # Classifica cada ativo atual: MANTER (eficiente, evita IR) vs MIGRAR (ineficiente/caro)
+    diagnostico_itens = []
+    valor_mantido = 0.0
+    valor_migrar = 0.0
+
+    for i in itens:
+        ret_liq = i["retorno_aa"] - i["taxa_adm"]
+        if i["taxa_adm"] <= 0.5 and ret_liq >= (selic_ref * 0.85):
+            acao = "MANTER (Aproveitar)"
+            motivo = "Bom retorno e baixa taxa. Evita IR/giro."
+            valor_mantido += i["valor"]
+        elif i["taxa_adm"] <= 1.0 and ret_liq >= (selic_ref * 0.75):
+            acao = "AVALIAR VENCIMENTO"
+            motivo = "Razoável; aguardar vencimento sem pagar IR."
+            valor_mantido += i["valor"]
+        else:
+            acao = "MIGRAR AGORA"
+            motivo = "Taxa alta ou retorno muito abaixo da Selic."
+            valor_migrar += i["valor"]
+
+        diagnostico_itens.append({
+            "Produto Atual": i["produto"],
+            "Categoria": i["classe"],
+            "Saldo": i["valor"],
+            "Retorno Líq.": ret_liq,
+            "Decisão Técnica": acao,
+            "Justificativa": motivo,
+        })
+
     patrimonio_atual = sum(i["valor"] for i in itens)
     retorno_liq_ponderado = sum(i["valor"] * (i["retorno_aa"] - i["taxa_adm"]) for i in itens) / patrimonio_atual
     custo_anual_taxas = sum(i["valor"] * (i["taxa_adm"] / 100.0) for i in itens)
 
-    taxas_bcb = buscar_taxas_bcb()
-    selic_ref = float(taxas_bcb.get("selic", 13.75))
+    # Verifica se existe dossiê gerado pela Mesa (6 Departamentos)
+    historico = st.session_state.get("historico_gestora", [])
+    usando_mesa = False
+    alocacao_modelo = []
+    titulo_proposta = "Proposta Padrão"
 
-    c_ctrl1, c_ctrl2 = st.columns(2)
-    with c_ctrl1:
-        anos_proj = st.slider("Prazo da Projeção (Anos)", min_value=3, max_value=20, value=10, step=1, key="slider_raiox_anos")
-    with c_ctrl2:
+    if historico:
+        idx = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
+        dossie = historico[idx]
+        p = dossie.get("pareceres", {})
+        b = dossie.get("briefing", {})
+        ativos_mesa = p.get("carteira_sugerida") or p.get("ativos") or []
+
+        if isinstance(ativos_mesa, list) and len(ativos_mesa) > 0:
+            for item_m in ativos_mesa:
+                if isinstance(item_m, dict):
+                    nome_at = item_m.get("ativo") or item_m.get("ticker") or item_m.get("nome") or "Ativo Recomendado"
+                    peso_at = float(numero(item_m.get("peso") or item_m.get("percentual") or item_m.get("pct")) or 0.0)
+                    ret_at = float(numero(item_m.get("retorno_est") or item_m.get("dy")) or (selic_ref + 1.0))
+                    if peso_at > 0:
+                        alocacao_modelo.append({"ativo": str(nome_at), "pct": peso_at, "ret_est": ret_at})
+
+        if not alocacao_modelo and p.get("alocacao"):
+            renda_anual_mesa = float(numero(p.get("renda_anual_estimada")) or 0.0)
+            cap_mesa = float(b.get("capital") or patrimonio_atual)
+            yield_mesa = (renda_anual_mesa / cap_mesa * 100.0) if (renda_anual_mesa > 0 and cap_mesa > 0) else (selic_ref + 1.2)
+            alocacao_modelo = [
+                {"ativo": f"Carteira Aprovada pelo Comitê ({b.get('perfil', 'Sob Medida')})", "pct": 100.0, "ret_est": yield_mesa}
+            ]
+
+        if alocacao_modelo:
+            usando_mesa = True
+            titulo_proposta = f"Carteira Aprovada pela Mesa ({b.get('nome', 'Cliente')})"
+
+    anos_proj = st.slider("Prazo da Projeção (Anos)", min_value=3, max_value=20, value=10, step=1, key="slider_raiox_anos")
+
+    if not usando_mesa:
         estrategia_alvo = st.selectbox(
-            "Modelo de Carteira Otimizada",
+            "Modelo de Carteira (Ou gere uma personalizada na aba Gestora)",
             ["Conservadora (Foco Liquidez e Isentos)", "Moderada (Equilíbrio Renda + Valor)", "Arrojada (Foco Dividendos e Crescimento)"],
             index=1,
             key="sel_estrategia_raiox"
         )
+        if "Conservadora" in estrategia_alvo:
+            alocacao_modelo = [
+                {"ativo": "Tesouro Selic / CDB Liquidez Diária (100% CDI)", "pct": 50.0, "ret_est": selic_ref},
+                {"ativo": "LCI / LCA Isentas de IR (95% CDI equiv.)", "pct": 35.0, "ret_est": selic_ref * 1.05},
+                {"ativo": "Tesouro IPCA+ (Proteção Inflação)", "pct": 15.0, "ret_est": selic_ref + 0.5},
+            ]
+        elif "Arrojada" in estrategia_alvo:
+            alocacao_modelo = [
+                {"ativo": "Tesouro Selic / Pós-fixado (Reserva e Caixa)", "pct": 30.0, "ret_est": selic_ref},
+                {"ativo": "Fundos Imobiliários (Renda Mensal Isenta)", "pct": 35.0, "ret_est": selic_ref + 1.5},
+                {"ativo": "Ações Pagadoras de Dividendos (Carteira B3)", "pct": 35.0, "ret_est": selic_ref + 2.5},
+            ]
+        else:
+            alocacao_modelo = [
+                {"ativo": "Tesouro Selic / CDB 102% CDI (Liquidez)", "pct": 45.0, "ret_est": selic_ref * 1.02},
+                {"ativo": "LCI / LCA e Debêntures Incentivadas (Isentas)", "pct": 30.0, "ret_est": selic_ref + 0.6},
+                {"ativo": "FIIs & Ações de Dividendos (Geração de Renda)", "pct": 25.0, "ret_est": selic_ref + 1.6},
+            ]
+        titulo_proposta = f"Proposta {estrategia_alvo.split(' ')[0]} (Modelo)"
 
-    # Define a composição transparente da carteira otimizada conforme o modelo escolhido
-    if "Conservadora" in estrategia_alvo:
-        alocacao_modelo = [
-            {"ativo": "Tesouro Selic / CDB Liquidez Diária (100% CDI)", "pct": 50.0, "ret_est": selic_ref},
-            {"ativo": "LCI / LCA Isentas de IR (95% CDI equiv.)", "pct": 35.0, "ret_est": selic_ref * 1.05},
-            {"ativo": "Tesouro IPCA+ (Proteção Inflação)", "pct": 15.0, "ret_est": selic_ref + 0.5},
-        ]
-    elif "Arrojada" in estrategia_alvo:
-        alocacao_modelo = [
-            {"ativo": "Tesouro Selic / Pós-fixado (Reserva e Caixa)", "pct": 30.0, "ret_est": selic_ref},
-            {"ativo": "Fundos Imobiliários (Renda Mensal Isenta)", "pct": 35.0, "ret_est": selic_ref + 1.5},
-            {"ativo": "Ações Pagadoras de Dividendos (Carteira B3)", "pct": 35.0, "ret_est": selic_ref + 2.5},
-        ]
-    else:
-        alocacao_modelo = [
-            {"ativo": "Tesouro Selic / CDB 102% CDI (Liquidez)", "pct": 45.0, "ret_est": selic_ref * 1.02},
-            {"ativo": "LCI / LCA e Debêntures Incentivadas (Isentas)", "pct": 30.0, "ret_est": selic_ref + 0.6},
-            {"ativo": "FIIs & Ações de Dividendos (Geração de Renda)", "pct": 25.0, "ret_est": selic_ref + 1.6},
-        ]
+    soma_pesos = sum(a["pct"] for a in alocacao_modelo) or 100.0
+    retorno_mesa_aa = sum((a["pct"] / soma_pesos) * a["ret_est"] for a in alocacao_modelo)
 
-    retorno_otimizado_aa = sum((a["pct"] / 100.0) * a["ret_est"] for a in alocacao_modelo)
+    # Retorno híbrido realista: combina o que foi mantido + o capital migrado para a proposta da mesa
+    retorno_mantido_aa = (
+        sum(i["valor"] * (i["retorno_aa"] - i["taxa_adm"]) for i in itens if (i["taxa_adm"] <= 1.0 and (i["retorno_aa"] - i["taxa_adm"]) >= (selic_ref * 0.75))) / valor_mantido
+        if valor_mantido > 0 else 0.0
+    )
+    retorno_hibrido_aa = (
+        (valor_mantido * retorno_mantido_aa + valor_migrar * retorno_mesa_aa) / patrimonio_atual
+        if patrimonio_atual > 0 else retorno_mesa_aa
+    )
 
     futuro_atual = patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** anos_proj)
-    futuro_otimizado = patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** anos_proj)
-    diferenca_patrimonial = futuro_otimizado - futuro_atual
+    futuro_adaptado = patrimonio_atual * ((1 + retorno_hibrido_aa / 100.0) ** anos_proj)
+    diferenca_patrimonial = futuro_adaptado - futuro_atual
 
-    # Cartões claros mostrando os valores exatos em Reais de cada cenário
+    # Cartões de Transição Inteligente (Sem giro desnecessário)
     st.markdown(
         f'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;">'
-        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #EF4444;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Carteira Atual em {anos_proj} Anos</div>'
-        f'<div style="color:#FAFAFA;font-size:19px;font-weight:800;margin-top:2px;">{brl(futuro_atual)}</div>'
-        f'<div style="color:#EF4444;font-size:11px;margin-top:2px;">Rende {retorno_liq_ponderado:.2f}% a.a. · Perde <b>{brl(custo_anual_taxas)}/ano</b> em taxas</div></div>'
         f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #00E676;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Carteira Otimizada em {anos_proj} Anos</div>'
-        f'<div style="color:#00E676;font-size:19px;font-weight:800;margin-top:2px;">{brl(futuro_otimizado)}</div>'
-        f'<div style="color:#CBD5E1;font-size:11px;margin-top:2px;">Rende <b>{retorno_otimizado_aa:.2f}% a.a.</b> (Sem taxas de bancão)</div></div>'
-        f'<div style="grid-column:span 2;background:#0F172A;border:1px solid #1E293B;border-left:4px solid #FACC15;border-radius:8px;padding:12px;">'
-        f'<div style="color:#FACC15;font-size:11px;font-weight:800;text-transform:uppercase;">Ganho Extra com a Reestruturação ({anos_proj} Anos)</div>'
-        f'<div style="color:#FAFAFA;font-size:21px;font-weight:800;margin-top:2px;">+ {brl(diferenca_patrimonial)} a mais no seu patrimônio</div>'
-        f'<div style="color:#94A3B8;font-size:12px;margin-top:2px;">Diferença direta entre manter os {brl(patrimonio_atual)} atuais ({brl(futuro_atual)}) ou migrar para a carteira sugerida ({brl(futuro_otimizado)}).</div></div></div>',
-        unsafe_allow_html=True,
-    )
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Patrimônio Preservado (Manter)</div>'
+        f'<div style="color:#00E676;font-size:19px;font-weight:800;margin-top:2px;">{brl(valor_mantido)}</div>'
+        f'<div style="color:#94A3B8;font-size:11px;margin-top:2px;">Bons ativos mantidos sem pagar IR à toa</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #FACC15;border-radius:8px;padding:12px;">'
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Capital a Realocar (Migrar)</div>'
+        f'<div style="color:#FACC15;font-size:19px;font-weight:800;margin-top:2px;">{brl(valor_migrar)}</div>'
+        f'<div style="color:#94A3B8;font-size:11px;margin-top:2px;">Apenas o que está em fundos caros/baixa eficiência</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #EF4444;border-radius:8px;padding:12px;">'
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Se Não Fizer Nada ({anos_proj} Anos)</div>'
+        f'<div style="color:#FAFAFA;font-size:18px;font-weight:800;margin-top:2px;">{brl(futuro_atual)}</div>'
+9
+             
 
-    st.markdown("**1A. Onde seu dinheiro está hoje (Carteira Atual)**")
-    df_diag = pd.DataFrame([
-        {
-            "Produto Atual": i["produto"],
-            "Saldo": i["valor"],
-            "Taxa Adm.": i["taxa_adm"],
-            "Retorno Líq.": i["retorno_aa"] - i["taxa_adm"],
-            "Custo Anual": i["valor"] * (i["taxa_adm"] / 100.0),
-        }
-        for i in itens
-    ])
-    tabela_html(df_diag, formatos={
-        "Saldo": brl,
-        "Taxa Adm.": lambda v: num_br(v, 2, "%"),
-        "Retorno Líq.": lambda v: num_br(v, 2, "%"),
-        "Custo Anual": brl,
-    })
-
-    st.markdown(f"**1B. Onde seu dinheiro será aplicado (Proposta {estrategia_alvo.split(' ')[0]})**")
-    df_otim = pd.DataFrame([
-        {
-            "Alocação Sugerida": a["ativo"],
-            "Peso": a["pct"],
-            "Valor Alocado": patrimonio_atual * (a["pct"] / 100.0),
-            "Retorno Est. a.a.": a["ret_est"],
-        }
-        for a in alocacao_modelo
-    ])
-    tabela_html(df_otim, formatos={
-        "Peso": lambda v: num_br(v, 0, "%"),
-        "Valor Alocado": brl,
-        "Retorno Est. a.a.": lambda v: num_br(v, 2, "%"),
-    })
-
-    eixo_anos = list(range(0, anos_proj + 1))
-    curva_atual = [patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** a) for a in eixo_anos]
-    curva_otimizada = [patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** a) for a in eixo_anos]
-
-    fig_comp = go.Figure()
-    fig_comp.add_trace(go.Scatter(
-        x=eixo_anos, y=curva_otimizada, name=f"Carteira Otimizada ({brl(futuro_otimizado)})",
-        mode="lines+markers", line=dict(color="#00E676", width=3)
-    ))
-    fig_comp.add_trace(go.Scatter(
-        x=eixo_anos, y=curva_atual, name=f"Carteira Atual ({brl(futuro_atual)})",
-        mode="lines+markers", line=dict(color="#EF4444", width=2, dash="dash")
-    ))
-    fig_comp.update_layout(
-        template="plotly_dark", paper_bgcolor="#09090B", plot_bgcolor="#09090B",
-        title=f"Evolução Patrimonial em {anos_proj} Anos",
-        xaxis_title="Anos", yaxis_title="Patrimônio (R$)",
-        hovermode="x unified", height=380, legend=dict(orientation="h", y=-0.2)
-    )
-    fig_comp.update_xaxes(gridcolor="#1E293B")
-    fig_comp.update_yaxes(gridcolor="#1E293B")
-    st.plotly_chart(fig_comp, width="stretch", theme=None)
-
+     
      
 
  
