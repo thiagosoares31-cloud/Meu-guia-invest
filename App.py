@@ -3624,7 +3624,7 @@ def aba_gestora(resultados):
             mime="application/json",
             use_container_width=True,
         )
-ĺ
+
 
 def main():
     barra_lateral()
