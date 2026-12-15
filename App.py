@@ -3700,7 +3700,7 @@ def aba_apresentacao_cliente(resultados):
             st.warning("Nenhum dossiê gerado ainda. Vá até o **Terminal do Gestor > Gestora** e clique em **Convocar Comitê dos 6 Departamentos**.")
 
 
- def main():
+def main():
     if "tickers" not in st.session_state:
         st.session_state.tickers = TICKERS_PADRAO.copy()
     if "modo_app" not in st.session_state:
