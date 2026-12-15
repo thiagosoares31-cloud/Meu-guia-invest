@@ -3628,7 +3628,7 @@ def aba_gestora(resultados):
 
 def renderizar_raiox_cliente():
     titulo_secao("1. Diagnóstico da Carteira Atual & Custos Ocultos")
-    st.caption("Insira os investimentos atuais do cliente (ou use os exemplos abaixo) para mostrar o impacto das taxas ao longo do tempo.")
+    st.caption("Compare o resultado financeiro da carteira atual do cliente com uma carteira otimizada e transparente.")
 
     if "carteira_diagnostico_cliente" not in st.session_state:
         st.session_state.carteira_diagnostico_cliente = [
@@ -3671,35 +3671,66 @@ def renderizar_raiox_cliente():
 
     taxas_bcb = buscar_taxas_bcb()
     selic_ref = float(taxas_bcb.get("selic", 13.75))
-    retorno_otimizado_aa = selic_ref + 0.50
 
-    anos_proj = st.slider("Horizonte de Comparação (Anos)", min_value=3, max_value=20, value=10, step=1, key="slider_raiox_anos")
+    c_ctrl1, c_ctrl2 = st.columns(2)
+    with c_ctrl1:
+        anos_proj = st.slider("Prazo da Projeção (Anos)", min_value=3, max_value=20, value=10, step=1, key="slider_raiox_anos")
+    with c_ctrl2:
+        estrategia_alvo = st.selectbox(
+            "Modelo de Carteira Otimizada",
+            ["Conservadora (Foco Liquidez e Isentos)", "Moderada (Equilíbrio Renda + Valor)", "Arrojada (Foco Dividendos e Crescimento)"],
+            index=1,
+            key="sel_estrategia_raiox"
+        )
+
+    # Define a composição transparente da carteira otimizada conforme o modelo escolhido
+    if "Conservadora" in estrategia_alvo:
+        alocacao_modelo = [
+            {"ativo": "Tesouro Selic / CDB Liquidez Diária (100% CDI)", "pct": 50.0, "ret_est": selic_ref},
+            {"ativo": "LCI / LCA Isentas de IR (95% CDI equiv.)", "pct": 35.0, "ret_est": selic_ref * 1.05},
+            {"ativo": "Tesouro IPCA+ (Proteção Inflação)", "pct": 15.0, "ret_est": selic_ref + 0.5},
+        ]
+    elif "Arrojada" in estrategia_alvo:
+        alocacao_modelo = [
+            {"ativo": "Tesouro Selic / Pós-fixado (Reserva e Caixa)", "pct": 30.0, "ret_est": selic_ref},
+            {"ativo": "Fundos Imobiliários (Renda Mensal Isenta)", "pct": 35.0, "ret_est": selic_ref + 1.5},
+            {"ativo": "Ações Pagadoras de Dividendos (Carteira B3)", "pct": 35.0, "ret_est": selic_ref + 2.5},
+        ]
+    else:
+        alocacao_modelo = [
+            {"ativo": "Tesouro Selic / CDB 102% CDI (Liquidez)", "pct": 45.0, "ret_est": selic_ref * 1.02},
+            {"ativo": "LCI / LCA e Debêntures Incentivadas (Isentas)", "pct": 30.0, "ret_est": selic_ref + 0.6},
+            {"ativo": "FIIs & Ações de Dividendos (Geração de Renda)", "pct": 25.0, "ret_est": selic_ref + 1.6},
+        ]
+
+    retorno_otimizado_aa = sum((a["pct"] / 100.0) * a["ret_est"] for a in alocacao_modelo)
 
     futuro_atual = patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** anos_proj)
     futuro_otimizado = patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** anos_proj)
     diferenca_patrimonial = futuro_otimizado - futuro_atual
 
+    # Cartões claros mostrando os valores exatos em Reais de cada cenário
     st.markdown(
         f'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;">'
-        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Patrimônio Diagnosticado</div>'
-        f'<div style="color:#FAFAFA;font-size:18px;font-weight:800;margin-top:2px;">{brl(patrimonio_atual)}</div>'
-        f'<div style="color:#94A3B8;font-size:11px;">Retorno Líquido Atual: <b>{retorno_liq_ponderado:.2f}% a.a.</b></div></div>'
-        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #FF5252;border-radius:8px;padding:12px;">'
-        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Custo Oculto em Taxas (1 Ano)</div>'
-        f'<div style="color:#FF5252;font-size:18px;font-weight:800;margin-top:2px;">- {brl(custo_anual_taxas)} / ano</div>'
-        f'<div style="color:#94A3B8;font-size:11px;">Dinheiro corroído apenas por taxas</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #EF4444;border-radius:8px;padding:12px;">'
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Carteira Atual em {anos_proj} Anos</div>'
+        f'<div style="color:#FAFAFA;font-size:19px;font-weight:800;margin-top:2px;">{brl(futuro_atual)}</div>'
+        f'<div style="color:#EF4444;font-size:11px;margin-top:2px;">Rende {retorno_liq_ponderado:.2f}% a.a. · Perde <b>{brl(custo_anual_taxas)}/ano</b> em taxas</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:3px solid #00E676;border-radius:8px;padding:12px;">'
+        f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Carteira Otimizada em {anos_proj} Anos</div>'
+        f'<div style="color:#00E676;font-size:19px;font-weight:800;margin-top:2px;">{brl(futuro_otimizado)}</div>'
+        f'<div style="color:#CBD5E1;font-size:11px;margin-top:2px;">Rende <b>{retorno_otimizado_aa:.2f}% a.a.</b> (Sem taxas de bancão)</div></div>'
         f'<div style="grid-column:span 2;background:#0F172A;border:1px solid #1E293B;border-left:4px solid #FACC15;border-radius:8px;padding:12px;">'
-        f'<div style="color:#FACC15;font-size:11px;font-weight:800;text-transform:uppercase;">Custo de Oportunidade em {anos_proj} Anos</div>'
-        f'<div style="color:#FAFAFA;font-size:20px;font-weight:800;margin-top:2px;">+ {brl(diferenca_patrimonial)} a mais na Carteira Otimizada</div>'
-        f'<div style="color:#CBD5E1;font-size:12px;margin-top:2px;">Comparando a carteira atual ({retorno_liq_ponderado:.2f}% a.a.) com uma alocação eficiente ({retorno_otimizado_aa:.2f}% a.a.).</div></div></div>',
+        f'<div style="color:#FACC15;font-size:11px;font-weight:800;text-transform:uppercase;">Ganho Extra com a Reestruturação ({anos_proj} Anos)</div>'
+        f'<div style="color:#FAFAFA;font-size:21px;font-weight:800;margin-top:2px;">+ {brl(diferenca_patrimonial)} a mais no seu patrimônio</div>'
+        f'<div style="color:#94A3B8;font-size:12px;margin-top:2px;">Diferença direta entre manter os {brl(patrimonio_atual)} atuais ({brl(futuro_atual)}) ou migrar para a carteira sugerida ({brl(futuro_otimizado)}).</div></div></div>',
         unsafe_allow_html=True,
     )
 
+    st.markdown("**1A. Onde seu dinheiro está hoje (Carteira Atual)**")
     df_diag = pd.DataFrame([
         {
             "Produto Atual": i["produto"],
-            "Categoria": i["classe"],
             "Saldo": i["valor"],
             "Taxa Adm.": i["taxa_adm"],
             "Retorno Líq.": i["retorno_aa"] - i["taxa_adm"],
@@ -3714,22 +3745,38 @@ def renderizar_raiox_cliente():
         "Custo Anual": brl,
     })
 
+    st.markdown(f"**1B. Onde seu dinheiro será aplicado (Proposta {estrategia_alvo.split(' ')[0]})**")
+    df_otim = pd.DataFrame([
+        {
+            "Alocação Sugerida": a["ativo"],
+            "Peso": a["pct"],
+            "Valor Alocado": patrimonio_atual * (a["pct"] / 100.0),
+            "Retorno Est. a.a.": a["ret_est"],
+        }
+        for a in alocacao_modelo
+    ])
+    tabela_html(df_otim, formatos={
+        "Peso": lambda v: num_br(v, 0, "%"),
+        "Valor Alocado": brl,
+        "Retorno Est. a.a.": lambda v: num_br(v, 2, "%"),
+    })
+
     eixo_anos = list(range(0, anos_proj + 1))
     curva_atual = [patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** a) for a in eixo_anos]
     curva_otimizada = [patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** a) for a in eixo_anos]
 
     fig_comp = go.Figure()
     fig_comp.add_trace(go.Scatter(
-        x=eixo_anos, y=curva_otimizada, name=f"Carteira Otimizada ({retorno_otimizado_aa:.1f}% a.a.)",
+        x=eixo_anos, y=curva_otimizada, name=f"Carteira Otimizada ({brl(futuro_otimizado)})",
         mode="lines+markers", line=dict(color="#00E676", width=3)
     ))
     fig_comp.add_trace(go.Scatter(
-        x=eixo_anos, y=curva_atual, name=f"Carteira Atual ({retorno_liq_ponderado:.1f}% a.a.)",
+        x=eixo_anos, y=curva_atual, name=f"Carteira Atual ({brl(futuro_atual)})",
         mode="lines+markers", line=dict(color="#EF4444", width=2, dash="dash")
     ))
     fig_comp.update_layout(
         template="plotly_dark", paper_bgcolor="#09090B", plot_bgcolor="#09090B",
-        title=f"Projeção Patrimonial em {anos_proj} Anos: Atual vs. Otimizada",
+        title=f"Evolução Patrimonial em {anos_proj} Anos",
         xaxis_title="Anos", yaxis_title="Patrimônio (R$)",
         hovermode="x unified", height=380, legend=dict(orientation="h", y=-0.2)
     )
@@ -3737,7 +3784,9 @@ def renderizar_raiox_cliente():
     fig_comp.update_yaxes(gridcolor="#1E293B")
     st.plotly_chart(fig_comp, width="stretch", theme=None)
 
+     
 
+ 
 def aba_apresentacao_cliente(resultados):
     st.markdown(
         '<div style="background:#0F172A;border:1px solid #1E293B;border-left:4px solid #00E676;border-radius:10px;padding:14px 16px;margin-bottom:14px;">'
