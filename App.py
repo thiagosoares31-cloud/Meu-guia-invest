@@ -3626,45 +3626,136 @@ def aba_gestora(resultados):
         )
 
 
-def main():
-    barra_lateral()
-    cabecalho()
-    resultados = carregar_acoes(st.session_state.tickers)
-    variacoes = painel_resumo(st.session_state.tickers)
-    painel_radar(resultados, variacoes)
-    abas = st.tabs(["Ranking", "Raio-X", "Preço Teto", "Batalha",
-        "Day Trade", "FIIs", "Notícias", "Minha Carteira", "Simulador Renda Passiva", "Renda Fixa", "Calendário", "Gestora"])
-    
-    with abas[0]:
-        aba_ranking(resultados, variacoes)
+def aba_apresentacao_cliente(resultados):
+    """Área limpa e visual para compartilhar a tela na reunião com o cliente."""
+    st.markdown("""
+    <div style="background:#0F172A;border:1px solid #1E293B;border-left:4px solid #00E676;border-radius:10px;padding:14px 16px;margin-bottom:14px;">
+        <div style="color:#00E676;font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">Modo Apresentação · Atendimento ao Cliente</div>
+        <div style="color:#FAFAFA;font-size:17px;font-weight:700;margin-top:2px;">Planejamento Patrimonial & Simulações</div>
+    </div>
+    """, unsafe_allow_html=True)
 
-    with abas[1]:
-        aba_raiox(resultados, variacoes)
+    # Verifica se já existe um cliente carregado na aba Gestora para puxar os dados automaticamente
+    historico = st.session_state.get("historico_gestora", [])
+    if historico:
+        idx = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
+        cliente_atual = historico[idx]["briefing"]
+        st.caption(
+            f"👤 Cliente ativo na sessão: **{cliente_atual['nome']}** · "
+            f"Capital Inicial: **{brl(cliente_atual['capital'])}** · "
+            f"Aporte Mensal: **{brl(cliente_atual.get('aporte_mensal', 0.0))}** · "
+            f"Perfil: **{cliente_atual['perfil']}**"
+        )
+    else:
+        st.info("💡 Dica: Você pode preencher o briefing do cliente na aba **Gestora** (no Terminal do Gestor) para carregar os dados dele automaticamente aqui.")
 
-    with abas[2]:
-        aba_preco_teto(resultados)
-    with abas[3]:
-        aba_batalha(resultados)
-    with abas[4]:
-        aba_daytrade(st.session_state.tickers)
-    with abas[5]:
-        aba_fiis()
-    with abas[6]:
-        aba_noticias()
-    with abas[7]:
-        aba_minha_carteira(resultados)
-    with abas[8]:
+    abas_cliente = st.tabs([
+        "🔍 1. Raio-X & Custos",
+        "🎛️ 2. Simulador Interativo",
+        "🎯 3. Objetivos & Metas",
+        "📋 4. Proposta do Comitê"
+    ])
+
+    with abas_cliente[0]:
+        titulo_secao("Diagnóstico da Carteira Atual vs. Otimizada")
+        st.info("🚧 **Etapa 2:** Aqui construiremos o comparador de taxas ocultas, risco e liquidez da carteira atual do cliente.")
+
+    with abas_cliente[1]:
+        titulo_secao("Laboratório de Independência Financeira")
+        # Já reaproveita o seu simulador atual enquanto construímos a versão com sliders na Etapa 3
         aba_simulador_renda_passiva()
-    with abas[9]:
-        aba_renda_fixa()
-    with abas[10]:
-        aba_calendario()
 
-    with abas[11]:
-        aba_gestora(resultados)
+    with abas_cliente[2]:
+        titulo_secao("Planejamento por Objetivos de Vida")
+        st.info("🚧 **Etapa 3:** Aqui entrará a linha do tempo patrimonial (Imóvel, Aposentadoria, Reserva).")
+
+    with abas_cliente[3]:
+        titulo_secao("Parecer Executivo do Comitê")
+        if historico:
+            idx = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
+            p = historico[idx]["pareceres"]
+            b = historico[idx]["briefing"]
+            renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
+
+            st.markdown(f"""
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 14px;">
+                <div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">
+                    <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Perfil Definido</div>
+                    <div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{html.escape(b['perfil'])}</div>
+                </div>
+                <div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:12px;">
+                    <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Anual Estimada</div>
+                    <div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual)}</div>
+                </div>
+                <div style="background:#0F172A;border:1px solid #1E293B;border-left:3px solid #00E676;border-radius:8px;padding:12px;">
+                    <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Mensal Estimada</div>
+                    <div style="color:#00E676;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual / 12)}</div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            st.markdown(f'<div class="caixa-parecer"><h3>Estratégia de Alocação</h3>\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="caixa-parecer"><h3>Resumo Executivo da Diretoria</h3>\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+        else:
+            st.warning("Nenhum dossiê gerado ainda. Vá até o **Terminal do Gestor > Gestora** e clique em **Convocar Comitê dos 6 Departamentos**.")
+
+
+def main():
+    if "tickers" not in st.session_state:
+        st.session_state.tickers = TICKERS_PADRAO.copy()
+
+    cabecalho()
+
+    # Seletor superior para alternar entre o Terminal Interno e a Reunião com Cliente
+    modo_app = st.radio(
+        "Ambiente de Trabalho",
+        ["💼 Terminal do Gestor (Completo)", "🤝 Apresentação ao Cliente (Modo Reunião)"],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="seletor_modo_principal"
+    )
+
+    if modo_app == "💼 Terminal do Gestor (Completo)":
+        barra_lateral()
+        resultados = carregar_acoes(st.session_state.tickers)
+        variacoes = painel_resumo(st.session_state.tickers)
+        painel_radar(resultados, variacoes)
+        abas = st.tabs([
+            "Ranking", "Raio-X", "Preço Teto", "Batalha",
+            "Day Trade", "FIIs", "Notícias", "Minha Carteira",
+            "Simulador Renda Passiva", "Renda Fixa", "Calendário", "Gestora"
+        ])
+        with abas[0]:
+            aba_ranking(resultados, variacoes)
+        with abas[1]:
+            aba_raiox(resultados, variacoes)
+        with abas[2]:
+            aba_preco_teto(resultados)
+        with abas[3]:
+            aba_batalha(resultados)
+        with abas[4]:
+            aba_daytrade(st.session_state.tickers)
+        with abas[5]:
+            aba_fiis()
+        with abas[6]:
+            aba_noticias()
+        with abas[7]:
+            aba_minha_carteira(resultados)
+        with abas[8]:
+            aba_simulador_renda_passiva()
+        with abas[9]:
+            aba_renda_fixa()
+        with abas[10]:
+            aba_calendario()
+        with abas[11]:
+            aba_gestora(resultados)
+    else:
+        # No Modo Reunião, oculta a barra lateral e vai direto para a apresentação limpa
+        resultados = carregar_acoes(st.session_state.tickers)
+        aba_apresentacao_cliente(resultados)
+
 
 main()
-
 
 
                    
