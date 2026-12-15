@@ -3811,7 +3811,7 @@ def renderizar_raiox_cliente():
                 "Retorno Est. a.a.": a["ret_est"],
             }
             for a in alocacao_modelo
-            p])
+            ])
             tabela_html(df_otim, formatos={
             "Peso": lambda v: num_br(v, 0, "%"),
             "Valor a Aplicar": brl,
