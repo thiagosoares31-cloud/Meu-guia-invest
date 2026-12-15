@@ -3703,19 +3703,72 @@ def aba_apresentacao_cliente(resultados):
 def main():
     if "tickers" not in st.session_state:
         st.session_state.tickers = TICKERS_PADRAO.copy()
+    if "modo_app" not in st.session_state:
+        st.session_state.modo_app = "gestor"
 
     cabecalho()
 
-    # Seletor superior para alternar entre o Terminal Interno e a Reunião com Cliente
-    modo_app = st.radio(
-        "Ambiente de Trabalho",
-        ["💼 Terminal do Gestor (Completo)", "🤝 Apresentação ao Cliente (Modo Reunião)"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="seletor_modo_principal"
-    )
+    # CSS para transformar os dois botões em abas modernas no estilo do terminal
+    st.markdown("""
+    <style>
+    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) {
+        gap: 8px !important;
+        margin-bottom: 10px !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) > div {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button {
+        width: 100% !important;
+        border-radius: 8px !important;
+        padding: 9px 12px !important;
+        font-size: 13px !important;
+        font-weight: 800 !important;
+        letter-spacing: 0.03em !important;
+        transition: all 0.2s ease !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button[kind="primary"] {
+        background: #063729 !important;
+        color: #00E676 !important;
+        border: 1px solid #00E676 !important;
+        box-shadow: 0 0 12px rgba(0, 230, 118, 0.18) !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button[kind="secondary"] {
+        background: #0F172A !important;
+        color: #94A3B8 !important;
+        border: 1px solid #1E293B !important;
+    }
+    div[data-testid="stHorizontalBlock"]:has(.btn-nav-marker) button[kind="secondary"]:hover {
+        border-color: #334155 !important;
+        color: #F8FAFC !important;
+    }
+    </style>
+    """, unsafe_allow_html=True)
 
-    if modo_app == "💼 Terminal do Gestor (Completo)":
+    col_nav1, col_nav2 = st.columns(2)
+    with col_nav1:
+        st.markdown('<span class="btn-nav-marker" style="display:none"></span>', unsafe_allow_html=True)
+        if st.button(
+            "📊 TERMINAL DO GESTOR",
+            type="primary" if st.session_state.modo_app == "gestor" else "secondary",
+            use_container_width=True,
+            key="nav_btn_gestor"
+        ):
+            st.session_state.modo_app = "gestor"
+            st.rerun()
+
+    with col_nav2:
+        if st.button(
+            "🤝 ÁREA DO CLIENTE",
+            type="primary" if st.session_state.modo_app == "cliente" else "secondary",
+            use_container_width=True,
+            key="nav_btn_cliente"
+        ):
+            st.session_state.modo_app = "cliente"
+            st.rerun()
+
+    if st.session_state.modo_app == "gestor":
         barra_lateral()
         resultados = carregar_acoes(st.session_state.tickers)
         variacoes = painel_resumo(st.session_state.tickers)
@@ -3750,10 +3803,8 @@ def main():
         with abas[11]:
             aba_gestora(resultados)
     else:
-        # No Modo Reunião, oculta a barra lateral e vai direto para a apresentação limpa
         resultados = carregar_acoes(st.session_state.tickers)
         aba_apresentacao_cliente(resultados)
-
 
 main()
 
