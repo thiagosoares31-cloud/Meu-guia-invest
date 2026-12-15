@@ -3778,13 +3778,28 @@ def renderizar_raiox_cliente():
     futuro_adaptado = patrimonio_atual * ((1 + retorno_hibrido_aa / 100.0) ** anos_proj)
     diferenca_patrimonial = futuro_adaptado - futuro_atual
 
-    m1, m2 = st.columns(2)
-    m1.metric("Patrimônio Preservado (Manter)", brl(valor_mantido), "Sem girar / sem pagar IR")
-    m2.metric("Capital a Realocar (Migrar)", brl(valor_migrar), f"Perde {brl(custo_anual_taxas)}/ano hoje")
+        st.markdown(
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0;">'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Preservado (Manter)</div>'
+        f'<div style="color:#00E676;font-size:16px;font-weight:800;">{brl(valor_mantido)}</div>'
+        f'<div style="color:#64748B;font-size:10px;">Sem giro / sem IR</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #FACC15;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Realocar (Migrar)</div>'
+        f'<div style="color:#FACC15;font-size:16px;font-weight:800;">{brl(valor_migrar)}</div>'
+        f'<div style="color:#EF4444;font-size:10px;">-{brl(custo_anual_taxas)}/ano em taxas</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #EF4444;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Sem Mudar ({anos_proj}a)</div>'
+        f'<div style="color:#FAFAFA;font-size:16px;font-weight:800;">{brl(futuro_atual)}</div>'
+        f'<div style="color:#94A3B8;font-size:10px;">{retorno_liq_ponderado:.2f}% a.a.</div></div>'
+        f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
+        f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Adaptada ({anos_proj}a)</div>'
+        f'<div style="color:#00E676;font-size:16px;font-weight:800;">{brl(futuro_adaptado)}</div>'
+        f'<div style="color:#00E676;font-size:10px;">+{brl(diferenca_patrimonial)}</div></div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
 
-    m3, m4 = st.columns(2)
-    m3.metric(f"Se Não Fizer Nada ({anos_proj} Anos)", brl(futuro_atual), f"{retorno_liq_ponderado:.2f}% a.a.", delta_color="off")
-    m4.metric(f"Carteira Adaptada ({anos_proj} Anos)", brl(futuro_adaptado), f"+ {brl(diferenca_patrimonial)} a mais")
 
     st.markdown("**1A. Auditoria dos Ativos Atuais (O que Manter vs. O que Migrar)**")
     df_diag = pd.DataFrame(diagnostico_itens)
