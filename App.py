@@ -3871,6 +3871,7 @@ def renderizar_simulador_cliente(patrimonio_inicial, aporte_inicial):
     with c2:
         aporte_sim = st.number_input("Aporte Mensal (R$)", min_value=0.0, value=float(aporte_inicial), step=250.0, key="sim_cli_aporte")
         anos_sim = st.slider("Prazo (Anos)", min_value=3, max_value=35, value=15, step=1, key="sim_cli_anos")
+st.caption(f"Resumo dos parâmetros: Capital inicial **{brl(cap_sim)}** · Aporte **{brl(aporte_sim)}/mês** · Meta **{brl(renda_alvo)}/mês**")
 
     cenario = st.radio(
         "Cenário Econômico:",
@@ -4058,33 +4059,92 @@ def aba_apresentacao_cliente(resultados):
 
 
     with abas_cliente[3]:
-        titulo_secao("Parecer Executivo do Comitê")
+        titulo_secao("4. Parecer Executivo & Proposta para o Cliente")
+        itens_diag = st.session_state.get("carteira_diagnostico_cliente", [])
+        pat_total = sum(i["valor"] for i in itens_diag) if itens_diag else 0.0
+        objs_cli = st.session_state.get("objetivos_cliente", [])
+
         if historico:
             idx = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
             p = historico[idx]["pareceres"]
             b = historico[idx]["briefing"]
             renda_anual = numero(p.get("renda_anual_estimada")) or 0.0
+            nome_cli = b.get("nome", "Cliente")
 
             st.markdown(
-                f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 14px;">'
-                f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">'
-                f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Perfil Definido</div>'
-                f'<div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{html.escape(b["perfil"])}</div></div>'
-                f'<div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:12px;">'
-                f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Anual Estimada</div>'
-                f'<div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual)}</div></div>'
-                f'<div style="background:#0F172A;border:1px solid #1E293B;border-left:3px solid #00E676;border-radius:8px;padding:12px;">'
-                f'<div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Mensal Estimada</div>'
-   
-                f'<div style="color:#00E676;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual / 12)}</div></div></div>',
+                '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0;">'
+                f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
+                f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Perfil</div>'
+                f'<div style="color:#FAFAFA;font-size:15px;font-weight:800;">{html.escape(b["perfil"])}</div></div>'
+                f'<div style="background:#0F172A;border:1px solid #1E293B;border-radius:8px;padding:10px;">'
+                f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Renda Anual</div>'
+                f'<div style="color:#FAFAFA;font-size:15px;font-weight:800;">{brl(renda_anual)}</div></div>'
+                f'<div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:10px;">'
+                f'<div style="color:#94A3B8;font-size:10px;text-transform:uppercase;">Renda Mensal</div>'
+                f'<div style="color:#00E676;font-size:15px;font-weight:800;">{brl(renda_anual / 12)}</div></div>'
+                '</div>',
                 unsafe_allow_html=True,
             )
 
             st.markdown(f'<div class="caixa-parecer"><h3>Estratégia de Alocação</h3>\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
             st.markdown(f'<div class="caixa-parecer"><h3>Resumo Executivo da Diretoria</h3>\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
+
+            linhas_relatorio = [
+                f"PROPOSTA DE PLANEJAMENTO PATRIMONIAL - {nome_cli.upper()}",
+                "=" * 55,
+                f"Perfil de Investidor: {b.get('perfil', '-')}",
+                f"Capital Inicial Declarado: {brl(b.get('capital', 0.0))}",
+                f"Aporte Mensal Planejado: {brl(b.get('aporte_mensal', 0.0))}",
+                f"Renda Anual Estimada: {brl(renda_anual)} ({brl(renda_anual / 12)}/mês)",
+                "",
+                "1. DIAGNOSTICO DA CARTEIRA ATUAL",
+                "-" * 35,
+            ]
+            for it in itens_diag:
+                linhas_relatorio.append(f"- {it['produto']}: {brl(it['valor'])} (Taxa: {it['taxa_adm']:.2f}% a.a.)")
+
+            if objs_cli:
+                linhas_relatorio.extend(["", "2. OBJETIVOS MAPEADOS", "-" * 35])
+                for ob in objs_cli:
+                    linhas_relatorio.append(f"- {ob['meta']} ({ob['prazo_anos']} anos): Meta de {brl(ob['alvo'])}")
+
+            linhas_relatorio.extend([
+                "",
+                "3. ESTRATEGIA DE ALOCACAO RECOMENDADA",
+                "-" * 35,
+                str(p.get("alocacao", "")),
+                "",
+                "4. PARECER EXECUTIVO DA DIRETORIA",
+                "-" * 35,
+                str(p.get("diretoria", "")),
+            ])
+            texto_proposta = "\n".join(linhas_relatorio)
+
+            st.download_button(
+                label="Baixar Proposta Executiva para Enviar ao Cliente (.txt)",
+                data=texto_proposta.encode("utf-8"),
+                file_name=f"proposta_{nome_cli.lower().replace(' ', '_')}.txt",
+                mime="text/plain",
+                use_container_width=True,
+                key="btn_baixar_proposta_cliente"
+            )
         else:
             st.warning("Nenhum dossiê gerado ainda. Vá até o **Terminal do Gestor > Gestora** e clique em **Convocar Comitê dos 6 Departamentos**.")
-
+            if pat_total > 0:
+                resumo_rapido = (
+                    f"DIAGNOSTICO PRELIMINAR DE CARTEIRA\n"
+                    f"Patrimonio Avaliado: {brl(pat_total)}\n"
+                    + "\n".join([f"- {it['produto']}: {brl(it['valor'])}" for it in itens_diag])
+                )
+                st.download_button(
+                    label="Baixar Resumo do Diagnóstico Preliminar (.txt)",
+                    data=resumo_rapido.encode("utf-8"),
+                    file_name="diagnostico_preliminar.txt",
+                    mime="text/plain",
+                    use_container_width=True,
+                    key="btn_baixar_diag_preliminar"
+                )
+   
 def main():
     if "tickers" not in st.session_state:
         st.session_state.tickers = TICKERS_PADRAO.copy()
