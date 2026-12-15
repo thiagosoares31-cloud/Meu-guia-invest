@@ -3811,14 +3811,37 @@ def renderizar_raiox_cliente():
                 "Retorno Est. a.a.": a["ret_est"],
             }
             for a in alocacao_modelo
-        ])
-        tabela_html(df_otim, formatos={
+            p])
+            tabela_html(df_otim, formatos={
+            "Peso": lambda v: num_br(v, 0, "%"),
+            "Valor a Aplicar": brl,
+            "Retorno Est. a.a.": lambda v: num_br(v, 2, "%"),
+        })
 
+    eixo_anos = list(range(0, anos_proj + 1))
+    curva_atual = [patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** a) for a in eixo_anos]
+    curva_adaptada = [patrimonio_atual * ((1 + retorno_hibrido_aa / 100.0) ** a) for a in eixo_anos]
 
-      
+    fig_comp = go.Figure()
+    fig_comp.add_trace(go.Scatter(
+        x=eixo_anos, y=curva_adaptada, name=f"Carteira Adaptada ({brl(futuro_adaptado)})",
+        mode="lines+markers", line=dict(color="#00E676", width=3)
+    ))
+    fig_comp.add_trace(go.Scatter(
+        x=eixo_anos, y=curva_atual, name=f"Carteira Atual ({brl(futuro_atual)})",
+        mode="lines+markers", line=dict(color="#EF4444", width=2, dash="dash")
+    ))
+    fig_comp.update_layout(
+        template="plotly_dark", paper_bgcolor="#09090B", plot_bgcolor="#09090B",
+        title=f"Evolução Patrimonial em {anos_proj} Anos (Preservando Bons Ativos)",
+        xaxis_title="Anos", yaxis_title="Patrimônio (R$)",
+        hovermode="x unified", height=380, legend=dict(orientation="h", y=-0.2)
+    )
+    fig_comp.update_xaxes(gridcolor="#1E293B")
+    fig_comp.update_yaxes(gridcolor="#1E293B")
+    st.plotly_chart(fig_comp, width="stretch", theme=None)
 
-     
-             
+    
 
      
      
