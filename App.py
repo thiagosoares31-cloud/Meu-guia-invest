@@ -3626,6 +3626,122 @@ def aba_gestora(resultados):
         )
 
 
+def renderizar_raiox_cliente():
+    """Diagnóstico da carteira atual do cliente, impacto de taxas e eficiência."""
+    titulo_secao("1. Diagnóstico da Carteira Atual & Custos Ocultos")
+    st.caption("Insira os investimentos atuais do cliente (ou use os exemplos abaixo) para mostrar o impacto das taxas ao longo do tempo.")
+
+    if "carteira_diagnostico_cliente" not in st.session_state:
+        st.session_state.carteira_diagnostico_cliente = [
+            {"produto": "Poupança / Conta Parada", "classe": "Liquidez", "valor": 30000.0, "retorno_aa": 6.17, "taxa_adm": 0.0},
+            {"produto": "Fundo DI Bancão", "classe": "Renda Fixa", "valor": 50000.0, "retorno_aa": 11.50, "taxa_adm": 2.0},
+            {"produto": "Previdência Privada Antiga", "classe": "Previdência", "valor": 40000.0, "retorno_aa": 9.80, "taxa_adm": 2.5},
+        ]
+
+    with st.expander("➕ Adicionar ou Editar Ativos Atuais do Cliente", expanded=False):
+        with st.form("form_add_ativo_cliente", clear_on_submit=True):
+            c1, c2 = st.columns([2, 1])
+            prod = c1.text_input("Nome do Investimento Atual", placeholder="Ex: CDB Banco X, Fundo Multimercado...")
+            classe = c2.selectbox("Categoria", ["Liquidez", "Renda Fixa", "Multimercado", "Ações / FIIs", "Previdência"])
+            c3, c4, c5 = st.columns(3)
+            val = c3.number_input("Valor Atual (R$)", min_value=100.0, value=10000.0, step=1000.0)
+            ret = c4.number_input("Retorno Bruto Est. (% a.a.)", min_value=0.0, max_value=50.0, value=10.0, step=0.5)
+            tax = c5.number_input("Taxa Adm. / Carregamento (% a.a.)", min_value=0.0, max_value=10.0, value=1.5, step=0.1)
+            if st.form_submit_button("Adicionar ao Diagnóstico", use_container_width=True) and prod.strip():
+                st.session_state.carteira_diagnostico_cliente.append({
+                    "produto": prod.strip(),
+                    "classe": classe,
+                    "valor": float(val),
+                    "retorno_aa": float(ret),
+                    "taxa_adm": float(tax),
+                })
+                st.rerun()
+
+        if st.button("🗑️ Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
+            st.session_state.carteira_diagnostico_cliente = []
+            st.rerun()
+
+    itens = st.session_state.carteira_diagnostico_cliente
+    if not itens:
+        st.info("Adicione pelo menos um investimento acima para gerar o Raio-X.")
+        return
+
+    patrimonio_atual = sum(i["valor"] for i in itens)
+    retorno_liq_ponderado = sum(i["valor"] * (i["retorno_aa"] - i["taxa_adm"]) for i in itens) / patrimonio_atual
+    custo_anual_taxas = sum(i["valor"] * (i["taxa_adm"] / 100.0) for i in itens)
+
+    taxas_bcb = buscar_taxas_bcb()
+    selic_ref = float(taxas_bcb.get("selic", 13.75))
+    retorno_otimizado_aa = selic_ref + 0.50
+
+    anos_proj = st.slider("Horizonte de Comparação (Anos)", min_value=3, max_value=20, value=10, step=1, key="slider_raiox_anos")
+
+    futuro_atual = patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** anos_proj)
+    futuro_otimizado = patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** anos_proj)
+    diferenca_patrimonial = futuro_otimizado - futuro_atual
+
+    st.markdown(f"""
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;">
+        <div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #00E676;border-radius:8px;padding:12px;">
+            <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Patrimônio Diagnosticado</div>
+            <div style="color:#FAFAFA;font-size:18px;font-weight:800;margin-top:2px;">{brl(patrimonio_atual)}</div>
+            <div style="color:#94A3B8;font-size:11px;">Retorno Líquido Atual: <b>{retorno_liq_ponderado:.2f}% a.a.</b></div>
+        </div>
+        <div style="background:#0F172A;border:1px solid #1E293B;border-top:2px solid #FF5252;border-radius:8px;padding:12px;">
+            <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Custo Oculto em Taxas (1 Ano)</div>
+            <div style="color:#FF5252;font-size:18px;font-weight:800;margin-top:2px;">- {brl(custo_anual_taxas)} / ano</div>
+            <div style="color:#94A3B8;font-size:11px;">Dinheiro corroído apenas por taxas</div>
+        </div>
+        <div style="grid-column:span 2;background:#0F172A;border:1px solid #1E293B;border-left:4px solid #FACC15;border-radius:8px;padding:12px;">
+            <div style="color:#FACC15;font-size:11px;font-weight:800;text-transform:uppercase;">Custo de Oportunidade em {anos_proj} Anos</div>
+            <div style="color:#FAFAFA;font-size:20px;font-weight:800;margin-top:2px;">+ {brl(diferenca_patrimonial)} a mais na Carteira Otimizada</div>
+            <div style="color:#CBD5E1;font-size:12px;margin-top:2px;">Comparando a carteira atual ({retorno_liq_ponderado:.2f}% a.a.) com uma alocação eficiente ({retorno_otimizado_aa:.2f}% a.a.).</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    df_diag = pd.DataFrame([
+        {
+            "Produto Atual": i["produto"],
+            "Categoria": i["classe"],
+            "Saldo": i["valor"],
+            "Taxa Adm.": i["taxa_adm"],
+            "Retorno Líq.": i["retorno_aa"] - i["taxa_adm"],
+            "Custo Anual": i["valor"] * (i["taxa_adm"] / 100.0),
+        }
+        for i in itens
+    ])
+    tabela_html(df_diag, formatos={
+        "Saldo": brl,
+        "Taxa Adm.": lambda v: num_br(v, 2, "%"),
+        "Retorno Líq.": lambda v: num_br(v, 2, "%"),
+        "Custo Anual": brl,
+    })
+
+    eixo_anos = list(range(0, anos_proj + 1))
+    curva_atual = [patrimonio_atual * ((1 + max(0.0, retorno_liq_ponderado) / 100.0) ** a) for a in eixo_anos]
+    curva_otimizada = [patrimonio_atual * ((1 + retorno_otimizado_aa / 100.0) ** a) for a in eixo_anos]
+
+    fig_comp = go.Figure()
+    fig_comp.add_trace(go.Scatter(
+        x=eixo_anos, y=curva_otimizada, name=f"Carteira Otimizada ({retorno_otimizado_aa:.1f}% a.a.)",
+        mode="lines+markers", line=dict(color="#00E676", width=3)
+    ))
+    fig_comp.add_trace(go.Scatter(
+        x=eixo_anos, y=curva_atual, name=f"Carteira Atual ({retorno_liq_ponderado:.1f}% a.a.)",
+        mode="lines+markers", line=dict(color="#EF4444", width=2, dash="dash")
+    ))
+    fig_comp.update_layout(
+        template="plotly_dark", paper_bgcolor="#09090B", plot_bgcolor="#09090B",
+        title=f"Projeção Patrimonial em {anos_proj} Anos: Atual vs. Otimizada",
+        xaxis_title="Anos", yaxis_title="Patrimônio (R$)",
+        hovermode="x unified", height=380, legend=dict(orientation="h", y=-0.2)
+    )
+    fig_comp.update_xaxes(gridcolor="#1E293B")
+    fig_comp.update_yaxes(gridcolor="#1E293B")
+    st.plotly_chart(fig_comp, width="stretch", theme=None)
+
+
 def aba_apresentacao_cliente(resultados):
     """Área limpa e visual para compartilhar a tela na reunião com o cliente."""
     st.markdown("""
@@ -3635,39 +3751,36 @@ def aba_apresentacao_cliente(resultados):
     </div>
     """, unsafe_allow_html=True)
 
-    # Verifica se já existe um cliente carregado na aba Gestora para puxar os dados automaticamente
     historico = st.session_state.get("historico_gestora", [])
     if historico:
         idx = min(st.session_state.get("indice_gestora_atual", len(historico) - 1), len(historico) - 1)
         cliente_atual = historico[idx]["briefing"]
         st.caption(
-            f"👤 Cliente ativo na sessão: **{cliente_atual['nome']}** · "
+            f"Cliente ativo na sessão: **{cliente_atual['nome']}** · "
             f"Capital Inicial: **{brl(cliente_atual['capital'])}** · "
             f"Aporte Mensal: **{brl(cliente_atual.get('aporte_mensal', 0.0))}** · "
             f"Perfil: **{cliente_atual['perfil']}**"
         )
     else:
-        st.info("💡 Dica: Você pode preencher o briefing do cliente na aba **Gestora** (no Terminal do Gestor) para carregar os dados dele automaticamente aqui.")
+        st.info("Dica: Você pode preencher o briefing do cliente na aba **Gestora** (no Terminal do Gestor) para carregar os dados dele automaticamente aqui.")
 
     abas_cliente = st.tabs([
-        "🔍 1. Raio-X & Custos",
-        "🎛️ 2. Simulador Interativo",
-        "🎯 3. Objetivos & Metas",
-        "📋 4. Proposta do Comitê"
+        "1. Raio-X & Custos",
+        "2. Simulador Interativo",
+        "3. Objetivos & Metas",
+        "4. Proposta do Comitê"
     ])
 
     with abas_cliente[0]:
-        titulo_secao("Diagnóstico da Carteira Atual vs. Otimizada")
-        st.info("🚧 **Etapa 2:** Aqui construiremos o comparador de taxas ocultas, risco e liquidez da carteira atual do cliente.")
+        renderizar_raiox_cliente()
 
     with abas_cliente[1]:
         titulo_secao("Laboratório de Independência Financeira")
-        # Já reaproveita o seu simulador atual enquanto construímos a versão com sliders na Etapa 3
         aba_simulador_renda_passiva()
 
     with abas_cliente[2]:
         titulo_secao("Planejamento por Objetivos de Vida")
-        st.info("🚧 **Etapa 3:** Aqui entrará a linha do tempo patrimonial (Imóvel, Aposentadoria, Reserva).")
+        st.info("Etapa 3: Aqui entrará a linha do tempo patrimonial (Imóvel, Aposentadoria, Reserva).")
 
     with abas_cliente[3]:
         titulo_secao("Parecer Executivo do Comitê")
@@ -3687,18 +3800,6 @@ def aba_apresentacao_cliente(resultados):
                     <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Anual Estimada</div>
                     <div style="color:#FAFAFA;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual)}</div>
                 </div>
-                <div style="background:#0F172A;border:1px solid #1E293B;border-left:3px solid #00E676;border-radius:8px;padding:12px;">
-                    <div style="color:#94A3B8;font-size:11px;text-transform:uppercase;">Renda Mensal Estimada</div>
-                    <div style="color:#00E676;font-size:17px;font-weight:800;margin-top:2px;">{brl(renda_anual / 12)}</div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-            st.markdown(f'<div class="caixa-parecer"><h3>Estratégia de Alocação</h3>\n\n{p.get("alocacao", "")}\n\n</div>', unsafe_allow_html=True)
-            st.markdown(f'<div class="caixa-parecer"><h3>Resumo Executivo da Diretoria</h3>\n\n{p.get("diretoria", "")}\n\n</div>', unsafe_allow_html=True)
-        else:
-            st.warning("Nenhum dossiê gerado ainda. Vá até o **Terminal do Gestor > Gestora** e clique em **Convocar Comitê dos 6 Departamentos**.")
-
 
 def main():
     if "tickers" not in st.session_state:
