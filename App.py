@@ -3655,7 +3655,8 @@ def renderizar_raiox_cliente():
                     "taxa_adm": float(tax),
                 })
                 st.rerun()
-         if st.session_state.carteira_diagnostico_cliente:
+
+        if st.session_state.carteira_diagnostico_cliente:
             st.caption("Remover ativo específico (1 clique):")
             for idx_a, ativo_item in enumerate(st.session_state.carteira_diagnostico_cliente):
                 if st.button(
@@ -3666,7 +3667,7 @@ def renderizar_raiox_cliente():
                     st.session_state.carteira_diagnostico_cliente.pop(idx_a)
                     st.rerun()
 
-      if st.button("Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
+        if st.button("Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
             st.session_state.carteira_diagnostico_cliente = []
             st.rerun()
 
