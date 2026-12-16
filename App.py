@@ -3528,7 +3528,7 @@ def aba_gestora(resultados):
                             "taxa_adm": 1.0,
                     }]
                     else:
-                    st.session_state["carteira_diagnostico_cliente"] = []
+                        st.session_state["carteira_diagnostico_cliente"] = []
 
                 except Exception as erro:
                     st.error(f"Não foi possível concluir a reunião do comitê: {erro}")
