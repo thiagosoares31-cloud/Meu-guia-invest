@@ -3521,13 +3521,13 @@ def aba_gestora(resultados):
                     st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
                     if capital > 0:
                         st.session_state["carteira_diagnostico_cliente"] = [{
-                        "produto": "Saldo Atual Declarado (Bancão / Conta)",
-                        "classe": "Liquidez",
-                        "valor": float(capital),
-                        "retorno_aa": 10.5,
-                        "taxa_adm": 1.0,
+                            "produto": "Saldo Atual Declarado (Bancão / Conta)",
+                            "classe": "Liquidez",
+                            "valor": float(capital),
+                            "retorno_aa": 10.5,
+                            "taxa_adm": 1.0,
                     }]
-                else:
+                    else:
                     st.session_state["carteira_diagnostico_cliente"] = []
 
                 except Exception as erro:
