@@ -3519,7 +3519,7 @@ def aba_gestora(resultados):
                     pareceres = _gerar_dossie_gestora(briefing, resultados)
                     st.session_state["historico_gestora"].append({"briefing": briefing, "pareceres": pareceres, "despacho": ""})
                     st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
-					if capital > 0:
+                    if capital > 0:
                         st.session_state["carteira_diagnostico_cliente"] = [{
                         "produto": "Saldo Atual Declarado (Bancão / Conta)",
                         "classe": "Liquidez",
