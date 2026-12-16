@@ -3443,6 +3443,11 @@ def aba_gestora(resultados):
                         "despacho": dados_cli.get("despacho", ""),
                     })
                     st.session_state["indice_gestora_atual"] = len(st.session_state["historico_gestora"]) - 1
+				if "carteira_atual" in dados_cli:
+                        st.session_state["carteira_diagnostico_cliente"] = dados_cli["carteira_atual"]
+                if "objetivos" in dados_cli:
+                        st.session_state["objetivos_cliente"] = dados_cli["objetivos"]
+
                     st.rerun()
                 else:
                     st.error("Arquivo inválido.")
