@@ -3656,7 +3656,18 @@ def renderizar_raiox_cliente():
                 })
                 st.rerun()
 
-        if st.button("Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
+      if st.session_state.carteira_diagnostico_cliente:
+            st.caption("Remover ativo específico (1 clique):")
+            for idx_a, ativo_item in enumerate(st.session_state.carteira_diagnostico_cliente):
+                if st.button(
+                    f"Remover: {ativo_item['produto']} ({brl(ativo_item['valor'])})",
+                    key=f"del_ativo_diag_{idx_a}",
+                    use_container_width=True
+                ):
+                    st.session_state.carteira_diagnostico_cliente.pop(idx_a)
+                    st.rerun()
+
+      if st.button("Limpar Lista para Novo Cliente", key="btn_limpar_diag"):
             st.session_state.carteira_diagnostico_cliente = []
             st.rerun()
 
