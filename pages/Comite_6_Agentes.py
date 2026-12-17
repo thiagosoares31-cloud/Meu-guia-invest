@@ -62,7 +62,8 @@ with st.sidebar:
     chave_padrao = st.secrets.get("GEMINI_API_KEY", "")
     chave_reserva = st.text_input("Chave Reserva (Opcional)", type="password")
     api_key_ativa = chave_reserva if chave_reserva else chave_padrao
-    modelo_escolhido = st.selectbox("Motor de IA", ["gemini-2.5-flash", "gemini-3.5-flash"], index=0)
+    modelo_escolhido = st.selectbox("Motor de IA", ["gemini-3.5-flash-lite", "gemini-3.5-flash"], index=0)
+
     st.divider()
     st.caption("**Padrão de Tickers:**\n• B3: `VALE3`, `PETR4`\n• Forex: `EURUSD=X`, `USDBRL=X`\n• Ouro/Índices: `GC=F`, `^BVSP`")
     if st.button("Nova Análise / Limpar", use_container_width=True):
@@ -128,8 +129,10 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
             config=types.GenerateContentConfig(
                 system_instruction=prompt_sistema,
                 temperature=temperatura,
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
             )
         )
+
         texto = response.text if response.text else "Parecer indisponível nesta rodada."
         return texto, None
 
@@ -215,11 +218,21 @@ with st.container(border=True):
     iniciar = st.button("Executar Análise do Comitê", type="primary", use_container_width=True)
 
 if iniciar:
-    if not api_key_ativa or not ativo or not contexto:
-        st.warning("Verifique a chave da API, o ticker e o dossiê de mercado.")
+    if not api_key_ativa or not ativo:
+        st.warning("Verifique a chave da API e o ticker do ativo.")
         st.stop()
+    if not contexto.strip():
+        dados_buscados, metricas, err_yf = buscar_dados_ativo(ativo)
+        if err_yf:
+            st.warning(err_yf)
+            st.stop()
+        st.session_state.contexto_auto = dados_buscados
+        st.session_state.metricas_ativo = metricas
+        contexto = dados_buscados
+
     st.session_state.mensagens_chat = []
-    client = genai.Client(api_key=api_key_ativa)
+    client = genai.Client(api_key=api_key_ativa, http_options=types.HttpOptions(timeout=30000))
+
     entrada = f"Ativo: {ativo}\nViés: {direcao}\nContexto:\n{contexto}"
     if "Day Trade" in modo:
         with st.spinner("Processando mesa de decisão rápida..."):
