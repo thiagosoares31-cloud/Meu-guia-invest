@@ -74,34 +74,63 @@ with st.sidebar:
         st.session_state.metricas_ativo = None
         st.rerun()
 
+import requests
+
 def buscar_dados_ativo(ticker_str):
     try:
         ticker_limpo = ticker_str.strip().upper()
         if len(ticker_limpo) in [5, 6] and ticker_limpo[-1].isdigit() and "." not in ticker_limpo and "=" not in ticker_limpo:
             ticker_limpo += ".SA"
-        ativo_yf = yf.Ticker(ticker_limpo)
-        hist = ativo_yf.history(period="3mo")
-        if hist.empty:
+
+        url = "https://query1.finance." + "yahoo" + ".com/v8/finance/chart/" + ticker_limpo + "?range=3mo&interval=1d"
+
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        resp = requests.get(url, headers=headers, timeout=10)
+        dados = resp.json()
+        resultado = dados.get("chart", {}).get("result")
+
+        if not resultado:
             return None, None, f"Ativo '{ticker_limpo}' não encontrado."
-        preco_atual = hist["Close"].iloc[-1]
-        preco_anterior = hist["Close"].iloc[-2] if len(hist) > 1 else preco_atual
+
+        meta = resultado[0].get("meta", {})
+        quotes = resultado[0].get("indicators", {}).get("quote", [{}])[0]
+        closes = [c for c in quotes.get("close", []) if c is not None]
+        highs = [h for h in quotes.get("high", []) if h is not None]
+        lows = [l for l in quotes.get("low", []) if l is not None]
+
+        if not closes:
+            return None, None, f"Sem histórico recente para '{ticker_limpo}'."
+
+        preco_atual = closes[-1]
+        preco_anterior = closes[-2] if len(closes) > 1 else preco_atual
         var_dia = ((preco_atual - preco_anterior) / preco_anterior) * 100
-        mm20 = hist["Close"].tail(20).mean()
-        mm50 = hist["Close"].tail(50).mean()
-        max_3m = hist["High"].max()
-        min_3m = hist["Low"].min()
-        info = ativo_yf.info
-        nome = info.get("shortName", ticker_limpo)
-        pl = info.get("trailingPE", "N/A")
-        lpa = info.get("trailingEps", "N/A")
-        vpa = info.get("bookValue", "N/A")
-        dy = info.get("dividendYield", "N/A")
+        mm20 = sum(closes[-20:]) / min(len(closes), 20)
+        mm50 = sum(closes[-50:]) / min(len(closes), 50)
+        max_3m = max(highs) if highs else preco_atual
+        min_3m = min(lows) if lows else preco_atual
+        nome = meta.get("shortName") or meta.get("symbol") or ticker_limpo
 
-        if isinstance(dy, (int, float)):
-            dy = f"{dy:.2f}%" if dy > 1 else f"{dy * 100:.2f}%"
+        pl_fmt, lpa, vpa, dy = "N/A", "N/A", "N/A", "N/A"
+        if ticker_limpo.endswith(".SA"):
+            simbolo_b3 = ticker_limpo.replace(".SA", "")
+            token = st.secrets.get("BRAPI_TOKEN", "")
+            url_brapi = "https://" + "brapi.dev" + "/api/quote/" + simbolo_b3 + "?fundamental=true"
 
-            
-        pl_fmt = f"{pl:.2f}" if isinstance(pl, (int, float)) else str(pl)
+            if token:
+                url_brapi += f"&token={token}"
+            try:
+                rb = requests.get(url_brapi, timeout=6).json().get("results", [])
+                if rb:
+                    item = rb[0]
+                    if item.get("priceEarnings"):
+                        pl_fmt = f"{float(item['priceEarnings']):.2f}"
+                    if item.get("earningsPerShare"):
+                        lpa = f"{float(item['earningsPerShare']):.2f}"
+                    if item.get("priceToBook"):
+                        vpa = f"{float(item['priceToBook']):.2f}"
+            except Exception:
+                pass
+
         metricas = {
             "ticker": ticker_limpo,
             "nome": nome,
@@ -120,6 +149,9 @@ def buscar_dados_ativo(ticker_str):
         return resumo, metricas, None
     except Exception as e:
         return None, None, f"Erro ao consultar mercado: {str(e)}"
+
+
+ 
 
 def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
     try:
