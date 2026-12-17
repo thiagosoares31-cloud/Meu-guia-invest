@@ -161,7 +161,7 @@ def chamar_gemini(client, prompt_sistema, prompt_usuario, temperatura=0.3):
             config=types.GenerateContentConfig(
                 system_instruction=prompt_sistema,
                 temperature=temperatura,
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
+                 
             )
         )
 
