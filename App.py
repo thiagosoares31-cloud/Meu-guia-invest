@@ -1638,22 +1638,11 @@ def _ler_planilha_b3_ou_csv(arquivo):
 				ticker_limpo = prod.split(" - ")[0].strip().upper()
 				t = normalizar(ticker_limpo)
 
-				raw_q = linha.get("Quantidade", 0)
-                if isinstance(raw_q, (int, float)):
-                    q = float(raw_q)
-                else:
-                    q = numero(str(raw_q).replace(".", "").replace(",", "."))
+                raw_q = linha.get("Quantidade", 0)
+				q = float(raw_q) if isinstance(raw_q, (int, float)) else numero(str(raw_q).replace(".", "").replace(",", "."))
+				raw_p = linha.get(col_preco, 0) if col_preco else 0
+				pm = float(raw_p) if isinstance(raw_p, (int, float)) else (numero(str(raw_p).replace("R$", "").replace(".", "").replace(",", ".").strip()) or 0.0)
 
-                pm = 0.0
-                if col_preco:
-                    raw_p = linha.get(col_preco, 0)
-                    if isinstance(raw_p, (int, float)):
-                        pm = float(raw_p)
-                    else:
-                        p_str = str(raw_p).replace("R$", "").strip()
-                        if "," in p_str:
-                            p_str = p_str.replace(".", "").replace(",", ".")
-                        pm = numero(p_str) or 0.0
 
 
 				if t and q and q > 0:
