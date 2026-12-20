@@ -1648,18 +1648,14 @@ def _ler_planilha_b3_ou_csv(arquivo):
 						"quantidade": float(q),
 						"preco_medio": float(pm) if pm > 0 else 0.01,
 					})
-	else: importada = pd.read_csv(arquivo, sep=';', decimal=',', encoding='utf-8-sig'); importada.columns = [str(c).replace('\ufeff', '').strip().lower() for c in importada.columns]; requeridas = {"ticker", "quantidade", "preco_medio"}; assert requeridas.issubset(importada.columns), "CSV precisa conter as colunas ticker, quantidade e preco_medio."
+	else: importada = pd.read_csv(arquivo, sep=';', decimal=',', encoding='utf-8-sig'); importada.columns = [str(c).replace('\ufeff', '').strip().lower() for c in importada.columns]; requeridas = {"ticker", "quantidade", "preco_medio"}; assert requeridas.issubset(importada.columns), "CSV precisa conter as colunas ticker, quantidade e preco_medio."; posicoes.extend([{"ticker": normalizar(str(l["ticker"])), "quantidade": float(numero(l["quantidade"])), "preco_medio": float(numero(l["preco_medio"]))} for _, l in importada.iterrows() if normalizar(str(l["ticker"])) and numero(l["quantidade"]) and numero(l["preco_medio"])])
+
 
 	     
          
 		  
 	 
-for _, linha in importada.iterrows():
-t = normalizar(str(linha["ticker"]))
-q = numero(linha["quantidade"])
-pm = numero(linha["preco_medio"])
-if t and q and q > 0 and pm and pm > 0:
-posicoes.append({"ticker": t, "quantidade": float(q), "preco_medio": float(pm)})
+ 
 
 	return posicoes
 
