@@ -1654,12 +1654,12 @@ def _ler_planilha_b3_ou_csv(arquivo):
          
 		  
 	 
-	for _, linha in importada.iterrows():
-	t = normalizar(str(linha["ticker"]))
-	q = numero(linha["quantidade"])
-	pm = numero(linha["preco_medio"])
-	if t and q and q > 0 and pm and pm > 0:
-	posicoes.append({"ticker": t, "quantidade": float(q), "preco_medio": float(pm)})
+for _, linha in importada.iterrows():
+t = normalizar(str(linha["ticker"]))
+q = numero(linha["quantidade"])
+pm = numero(linha["preco_medio"])
+if t and q and q > 0 and pm and pm > 0:
+posicoes.append({"ticker": t, "quantidade": float(q), "preco_medio": float(pm)})
 
 	return posicoes
 
