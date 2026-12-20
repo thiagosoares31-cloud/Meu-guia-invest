@@ -1615,6 +1615,65 @@ def inicializar_carteira():
 	if "minha_carteira" not in st.session_state:
 		st.session_state.minha_carteira = carteira_demonstracao()
 
+def _ler_planilha_b3_ou_csv(arquivo):
+	"""Lê tanto o CSV padrão do app quanto o Excel (.xlsx) exportado da Área do Investidor da B3."""
+	nome_arq = arquivo.name.lower()
+	posicoes = []
+
+	if nome_arq.endswith(".xlsx"):
+		todas_abas = pd.read_excel(arquivo, sheet_name=None)
+		for _, df_aba in todas_abas.items():
+			if df_aba is None or df_aba.empty:
+				continue
+			df_aba.columns = [str(c).strip() for c in df_aba.columns]
+			if "Produto" not in df_aba.columns or "Quantidade" not in df_aba.columns:
+				continue
+
+			col_preco = next((c for c in df_aba.columns if "Preço" in c or "Preco" in c), None)
+
+			for _, linha in df_aba.iterrows():
+				prod = str(linha.get("Produto", "")).strip()
+				if not prod or prod.lower() in ("nan", "total"):
+					continue
+				ticker_limpo = prod.split(" - ")[0].strip().upper()
+				t = normalizar(ticker_limpo)
+
+				q_raw = str(linha.get("Quantidade", "0")).replace(".", "").replace(",", ".")
+				q = numero(q_raw)
+
+				pm = 0.0
+				if col_preco:
+					p_raw = (
+						str(linha.get(col_preco, "0"))
+						.replace("R$", "")
+						.replace(".", "")
+						.replace(",", ".")
+						.strip()
+					)
+					pm = numero(p_raw) or 0.0
+
+				if t and q and q > 0:
+					posicoes.append({
+						"ticker": t,
+						"quantidade": float(q),
+						"preco_medio": float(pm) if pm > 0 else 0.01,
+					})
+	else:
+		importada = pd.read_csv(arquivo, sep=None, engine="python", decimal=",")
+		importada.columns = [str(c).strip().lower() for c in importada.columns]
+		requeridas = {"ticker", "quantidade", "preco_medio"}
+		if not requeridas.issubset(importada.columns):
+			raise ValueError("CSV precisa conter as colunas ticker, quantidade e preco_medio.")
+		for _, linha in importada.iterrows():
+			t = normalizar(str(linha["ticker"]))
+			q = numero(linha["quantidade"])
+			pm = numero(linha["preco_medio"])
+			if t and q and q > 0 and pm and pm > 0:
+				posicoes.append({"ticker": t, "quantidade": float(q), "preco_medio": float(pm)})
+
+	return posicoes
+
+
 def aba_minha_carteira(resultados):
 	inicializar_carteira()
 
@@ -1632,66 +1691,71 @@ def aba_minha_carteira(resultados):
 		st.session_state.modo_real_ativo = False
 
 	if st.session_state.modo_real_ativo:
-		st.success("🔓 Modo Privado ativado: importe seu CSV ou adicione suas posições reais.")
+		st.success("🔓 Modo Privado ativado: importe seu arquivo da B3 (.xlsx) ou seu CSV.")
 	else:
 		st.info("ℹ️ **Modo Demonstração:** Os valores exibidos abaixo são fictícios, apenas para visualização do portfólio.")
 
-	titulo_secao("Adicionar posição")
-
-	 
+	titulo_secao("Adicionar ou editar posição")
+	opcoes_tickers = sorted(set(list(resultados.keys()) + [p["ticker"] for p in st.session_state.minha_carteira]))
 	with st.form("form_adicionar_posicao", clear_on_submit=True):
 		c1, c2, c3 = st.columns([2, 1, 1])
-		ticker = c1.selectbox("Ticker", list(resultados), format_func=lambda t: t.replace(".SA", ""))
+		ticker = c1.selectbox("Ticker", opcoes_tickers, format_func=lambda t: t.replace(".SA", ""))
 		quantidade = c2.number_input("Quantidade", min_value=0.0001, value=1.0, step=1.0, format="%.4f")
-		preco_medio = c3.number_input("Preço Médio (R$)", min_value=0.01, value=float(resultados[ticker]["preco"]), step=0.01)
-		adicionar = st.form_submit_button("Adicionar posição")
-	if adicionar:
+		preco_padrao = float(resultados[ticker]["preco"]) if ticker in resultados else 10.0
+		preco_medio = c3.number_input("Preço Médio (R$)", min_value=0.01, value=preco_padrao, step=0.01)
+		c_btn1, c_btn2 = st.columns(2)
+		adicionar = c_btn1.form_submit_button("Somar à posição", use_container_width=True)
+		substituir = c_btn2.form_submit_button("Ajustar Preço Médio / Qtd", use_container_width=True)
+
+	if adicionar or substituir:
 		posicoes = st.session_state.minha_carteira
 		existente = next((p for p in posicoes if p["ticker"] == ticker), None)
-		if existente:
+		if existente and adicionar:
 			quantidade_anterior = existente["quantidade"]
 			quantidade_total = quantidade_anterior + float(quantidade)
 			existente["preco_medio"] = (
 				quantidade_anterior * existente["preco_medio"] + float(quantidade) * float(preco_medio)
 			) / quantidade_total
 			existente["quantidade"] = quantidade_total
+		elif existente and substituir:
+			existente["quantidade"] = float(quantidade)
+			existente["preco_medio"] = float(preco_medio)
 		else:
 			posicoes.append({"ticker": ticker, "quantidade": float(quantidade), "preco_medio": float(preco_medio)})
 		st.session_state.minha_carteira = posicoes
-		st.success("Posição adicionada à carteira.")
+		st.success("Posição atualizada na carteira.")
+		st.rerun()
 
 	st.divider()
 	titulo_secao("Importar ou exportar carteira")
 	c1, c2 = st.columns(2)
 	with c1:
-		arquivo = st.file_uploader("Carregar carteira em CSV", type=["csv"], key="upload_carteira_csv")
-		if st.button("Importar CSV", disabled=arquivo is None):
+		arquivo = st.file_uploader(
+			"Carregar carteira (CSV do App ou Excel .xlsx da B3)",
+			type=["csv", "xlsx"],
+			key="upload_carteira_csv"
+		)
+		if st.button("Importar Arquivo", disabled=arquivo is None, use_container_width=True):
 			try:
-				importada = pd.read_csv(arquivo, sep=None, engine="python", decimal=",")
-				importada.columns = [str(c).strip().lower() for c in importada.columns]
-				requeridas = {"ticker", "quantidade", "preco_medio"}
-				if not requeridas.issubset(importada.columns):
-					st.error("CSV precisa conter as colunas ticker, quantidade e preco_medio.")
+				posicoes = _ler_planilha_b3_ou_csv(arquivo)
+				if not posicoes:
+					st.warning("Nenhuma posição válida encontrada no arquivo.")
 				else:
-					posicoes = []
-					for _, linha in importada.iterrows():
-						t = normalizar(str(linha["ticker"]))
-						q = numero(linha["quantidade"])
-						pm = numero(linha["preco_medio"])
-						if t and q and q > 0 and pm and pm > 0:
-							posicoes.append({"ticker": t, "quantidade": q, "preco_medio": pm})
 					st.session_state.minha_carteira = posicoes
-					st.success(f"{len(posicoes)} posição(ões) importada(s).")
+					if arquivo.name.lower().endswith(".xlsx"):
+						st.success(f"{len(posicoes)} posição(ões) importada(s) da B3! Ajuste seu Preço Médio no formulário acima, pois a B3 exporta o preço de fechamento.")
+					else:
+						st.success(f"{len(posicoes)} posição(ões) importada(s).")
+					st.rerun()
 			except Exception as erro:
-				st.error(f"Não foi possível importar o CSV: {erro}")
-	with c2:
-		csv_carteira = pd.DataFrame(st.session_state.minha_carteira, columns=["ticker", "quantidade", "preco_medio"])
-		st.download_button("Baixar minha carteira (CSV)", csv_carteira.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
-			file_name="minha_carteira.csv", mime="text/csv", disabled=csv_carteira.empty)
+				st.error(f"Não foi possível importar o arquivo: {erro}")
 
 	if not st.session_state.minha_carteira:
-		st.info("Sua carteira ainda está vazia. Adicione uma posição ou importe um CSV.")
+		with c2:
+			st.download_button("Baixar minha carteira (CSV)", b"", file_name="minha_carteira.csv", disabled=True, use_container_width=True)
+		st.info("Sua carteira ainda está vazia. Adicione uma posição ou importe um arquivo.")
 		return
+
 	st.divider()
 	titulo_secao("Minhas posições")
 	linhas, patrimonio, custo, dividendos_estimados = [], 0.0, 0.0, 0.0
@@ -1708,12 +1772,47 @@ def aba_minha_carteira(resultados):
 			patrimonio += valor_atual
 			custo += valor_custo
 			dividendos_estimados += div_anual
-			linhas.append({"Ticker": t.replace(".SA", ""), "Setor": r.get("setor", "Não informado"),
-				"Quantidade": posicao["quantidade"], "Preço Médio": posicao["preco_medio"],
-				"Preço Atual": preco_atual, "Valor Atual": valor_atual,
-				"Lucro/Prejuízo": lucro, "DY Atual (%)": dy * 100})
+			linhas.append({
+				"Ticker": t.replace(".SA", ""),
+				"Setor": r.get("setor", "Não informado"),
+				"Quantidade": posicao["quantidade"],
+				"Preço Médio": posicao["preco_medio"],
+				"Preço Atual": preco_atual,
+				"Valor Atual": valor_atual,
+				"Lucro/Prejuízo": lucro,
+				"DY Atual (%)": dy * 100,
+			})
 		except Exception:
 			st.warning(f"Não foi possível atualizar {t}; posição mantida no CSV e na sessão.")
+
+	with c2:
+		csv_carteira = pd.DataFrame(st.session_state.minha_carteira, columns=["ticker", "quantidade", "preco_medio"])
+		st.download_button(
+			"💾 Baixar minha carteira (Backup App)",
+			csv_carteira.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+			file_name="minha_carteira.csv",
+			mime="text/csv",
+			disabled=csv_carteira.empty,
+			use_container_width=True,
+		)
+		if linhas:
+			df_pbi = pd.DataFrame(linhas).rename(columns={
+				"Preço Médio": "Preco_Medio",
+				"Preço Atual": "Preco_Atual",
+				"Valor Atual": "Valor_Atual",
+				"Lucro/Prejuízo": "Lucro_Prejuizo",
+				"DY Atual (%)": "DY_Atual_Pct",
+			})
+			df_pbi["Custo_Total"] = df_pbi["Quantidade"] * df_pbi["Preco_Medio"]
+			df_pbi["Data_Extracao"] = datetime.now(FUSO_SAO_PAULO).strftime("%Y-%m-%d")
+			st.download_button(
+				"📊 Exportar Base Limpa (Power BI)",
+				df_pbi.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
+				file_name="carteira_powerbi.csv",
+				mime="text/csv",
+				use_container_width=True,
+			)
+
 	if not linhas:
 		return
 	lucro_total = patrimonio - custo
@@ -1757,7 +1856,7 @@ def aba_minha_carteira(resultados):
 		st.session_state.minha_carteira = [p for p in st.session_state.minha_carteira if p["ticker"] not in remover]
 		st.rerun()
 	st.caption("Os dados ficam na sessão do Streamlit. Baixe o CSV para guardar uma cópia permanente.")
-
+	
 
 def aba_simulador_renda_passiva():
 	titulo_secao("Simulador de juros compostos")
